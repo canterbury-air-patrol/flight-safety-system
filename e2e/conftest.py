@@ -45,6 +45,19 @@ TRACEABILITY_REPORT = E2E_ROOT / "traceability.json"
 # Vendored from CAP's Tier-3 collector (tools/test/helpers/traceability.py)
 # so this Tier-2 suite emits the same {test_id: [{"nodeid", "outcome"}]}
 # artifact shape and the master-plan audit can merge evidence across tiers.
+#
+# xfailed and xpassed are recorded as themselves, as the Tier-3 collector
+# has done since its own fix (todo/109): an expected failure is explained
+# negative evidence, and reporting it as not-run makes the artifact claim
+# less than the run showed.
+OUTCOME_BY_CATEGORY = {
+    "passed": "passed",
+    "failed": "failed",
+    "error": "failed",
+    "skipped": "skipped",
+    "xfailed": "xfailed",
+    "xpassed": "xpassed",
+}
 
 
 def _collect_satisfied_ids(items: list) -> dict[str, list[str]]:
@@ -60,11 +73,11 @@ def _collect_satisfied_ids(items: list) -> dict[str, list[str]]:
 def _build_traceability_report(items: list, stats: dict) -> dict[str, list[dict[str, str]]]:
     """Combine satisfies markers with run outcomes from terminalreporter.stats."""
     outcomes: dict[str, str] = {}
-    for category in ("passed", "failed", "error", "skipped"):
+    for category, outcome in OUTCOME_BY_CATEGORY.items():
         for report in stats.get(category, []):
             nodeid = getattr(report, "nodeid", None)
             if nodeid is not None:
-                outcomes[nodeid] = "failed" if category == "error" else category
+                outcomes[nodeid] = outcome
     return {
         test_id: [
             {"nodeid": nodeid, "outcome": outcomes.get(nodeid, "not-run")}
@@ -85,12 +98,17 @@ def pytest_terminal_summary(terminalreporter: object, config: pytest.Config) -> 
     satisfied = _collect_satisfied_ids(items)
     terminalreporter.section("traceability")
     if not satisfied:
-        terminalreporter.write_line("No satisfies markers collected.")
-    else:
-        for test_id, nodeids in satisfied.items():
-            terminalreporter.write_line(f"{test_id}:")
-            for nodeid in nodeids:
-                terminalreporter.write_line(f"  - {nodeid}")
+        # Leave any earlier artifact alone: a run that collected no tagged
+        # test has nothing to say about coverage, and overwriting with an
+        # empty map erased the last real run's evidence (todo/109). The old
+        # artifact carries its own "generated" time, so its age stays visible.
+        terminalreporter.write_line(
+            f"No satisfies markers collected; {TRACEABILITY_REPORT.name} not written.")
+        return
+    for test_id, nodeids in satisfied.items():
+        terminalreporter.write_line(f"{test_id}:")
+        for nodeid in nodeids:
+            terminalreporter.write_line(f"  - {nodeid}")
 
     report = _build_traceability_report(items, terminalreporter.stats)
     payload = {
