@@ -56,4 +56,16 @@ def test_one_test_claiming_two_ids_appears_under_both() -> None:
     report = _build_traceability_report(
         [_item("e2e/test_x.py::test_a", "TC-SRV-001", "TC-MAV-002")], {"passed": [_report("e2e/test_x.py::test_a")]}
     )
-    assert set(report) == {"TC-SRV-001", "TC-MAV-002"}
+    entry = [{"nodeid": "e2e/test_x.py::test_a", "outcome": "passed"}]
+    assert report == {"TC-MAV-002": entry, "TC-SRV-001": entry}
+
+
+@pytest.mark.parametrize("earlier", ["passed", "skipped", "xfailed", "xpassed"])
+@pytest.mark.parametrize("failure", ["failed", "error"])
+def test_a_failure_in_any_phase_outranks_every_other_outcome(earlier: str, failure: str) -> None:
+    """One nodeid, two phase reports: a skip in the body then an error in teardown is a failure."""
+    nodeid = "e2e/test_x.py::test_a"
+    report = _build_traceability_report(
+        [_item(nodeid, "TC-SRV-001")], {earlier: [_report(nodeid)], failure: [_report(nodeid)]}
+    )
+    assert report["TC-SRV-001"] == [{"nodeid": nodeid, "outcome": "failed"}]
