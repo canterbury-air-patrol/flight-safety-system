@@ -50,13 +50,18 @@ TRACEABILITY_REPORT = E2E_ROOT / "traceability.json"
 # has done since its own fix (todo/109): an expected failure is explained
 # negative evidence, and reporting it as not-run makes the artifact claim
 # less than the run showed.
+#
+# A test produces one report per phase, so one nodeid can sit in several
+# categories -- a test that skips in its body and then errors in teardown is
+# in both "skipped" and "error".  Ordered so a failure is applied last and
+# always wins: the artifact must never show a failed teardown as a skip.
 OUTCOME_BY_CATEGORY = {
     "passed": "passed",
-    "failed": "failed",
-    "error": "failed",
     "skipped": "skipped",
     "xfailed": "xfailed",
     "xpassed": "xpassed",
+    "failed": "failed",
+    "error": "failed",
 }
 
 
@@ -97,14 +102,12 @@ def pytest_terminal_summary(terminalreporter: object, config: pytest.Config) -> 
     items = getattr(config, "traceability_items", [])
     satisfied = _collect_satisfied_ids(items)
     terminalreporter.section("traceability")
+    # The artifact records what *this* run showed, so it is written every
+    # time, empty when nothing tagged was collected.  Keeping an earlier file
+    # instead would let tools/merge_traceability.py re-stamp stale evidence
+    # with the current time (todo/109).
     if not satisfied:
-        # Leave any earlier artifact alone: a run that collected no tagged
-        # test has nothing to say about coverage, and overwriting with an
-        # empty map erased the last real run's evidence (todo/109). The old
-        # artifact carries its own "generated" time, so its age stays visible.
-        terminalreporter.write_line(
-            f"No satisfies markers collected; {TRACEABILITY_REPORT.name} not written.")
-        return
+        terminalreporter.write_line("No satisfies markers collected.")
     for test_id, nodeids in satisfied.items():
         terminalreporter.write_line(f"{test_id}:")
         for nodeid in nodeids:
