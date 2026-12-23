@@ -11,7 +11,9 @@
 #endif
 
 #include <atomic>
+#include <functional>
 #include <memory>
+#include <utility>
 
 #include "fss-transport.hpp"
 #include "fss-server.hpp"
@@ -395,4 +397,52 @@ TEST_CASE("timeout: successful reconnect restores cold-start liveness")
     REQUIRE_FALSE(server->isServerTimedOut());
     clock->advance(2);
     REQUIRE(server->isServerTimedOut());
+}
+
+namespace {
+
+/* Runs a hook inside the next status callback, before the status is recorded,
+ * so whatever the hook causes to be reported overtakes it. */
+class OvertakenClient : public TestClient {
+public:
+    using TestClient::TestClient;
+    std::function<void()> during_callback{};
+protected:
+    void connectionStatusChange(fss::client_ssl::connection_status status) override
+    {
+        if (auto hook = std::exchange(this->during_callback, {}))
+        {
+            hook();
+        }
+        TestClient::connectionStatusChange(status);
+    }
+};
+
+/* A live server that has admitted the client and was last heard from now. */
+auto add_admitted_server(TestClient &client, const std::shared_ptr<FakeClock> &clock, uint16_t port)
+    -> std::shared_ptr<AlwaysConnectedServer>
+{
+    auto server = std::make_shared<AlwaysConnectedServer>(&client, "127.0.0.1", port, "", "", "");
+    server->setClock(clock);
+    server->setConnection(std::make_shared<FakeConnection>());
+    client.add(server);
+    server->processMessage(std::make_shared<fss::transport::fss_message_server_list>());
+    return server;
+}
+
+} // namespace
+
+TEST_CASE("status: two servers closing at once are not left reported as connected")
+{
+    /* b closes while a's loss is being reported, so "one server left" lands
+     * after "none left". Believing it would mean no comms-loss RTL. */
+    auto client = std::make_shared<OvertakenClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto a = add_admitted_server(*client, clock, 9998);
+    auto b = add_admitted_server(*client, clock, 9999);
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_2_OR_MORE);
+
+    client->during_callback = [&]() -> void { client->serverRequiresReconnect(b.get()); };
+    client->serverRequiresReconnect(a.get());
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
 }

@@ -108,6 +108,9 @@ private:
      * stays accurate however the client was built, not just the file ctor.
      * Takes servers_lock itself, so callers must not already hold it. */
     void updateConfigured();
+    /* Report the current connection status to connectionStatusChange(). The only
+     * caller of that hook, so that the last report made is always the true one.
+     * Takes servers_lock itself, so callers must not already hold it. */
     void notifyConnectionStatus();
     void requireReconnect(fss_server *server,
                           const std::shared_ptr<flight_safety_system::transport::fss_connection> &timed_out_connection);
