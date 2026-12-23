@@ -688,7 +688,9 @@ TEST_CASE("client: an early close cannot strand a queued reconnect (todo/84)", "
     REQUIRE(client->last_status.load() == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
 
     /* A retry is required even though no received traffic ever armed liveness.
-     * The replacement then earns admission and carries actual fan-out traffic. */
+     * The replacement then earns admission and carries actual fan-out traffic.
+     * The first connection never did, so its redial waits out the backoff. */
+    clock->advance(2501);
     client->attemptReconnect();
     REQUIRE(server->waitIdentify(2));
     auto replacement = std::dynamic_pointer_cast<RecordingConnection>(server->getConnection());

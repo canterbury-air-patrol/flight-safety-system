@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next message. The connection stays open until the existing 30 s timeout.
   It is noticed by `attemptReconnect()`, which a flight-safety client should
   call every second (`docs/decisions/93-lossy-link-tolerance.md`).
+- A server that accepts the connection but closes it without admitting the client
+  is redialled with a growing delay, up to about 10 s, instead of on every
+  `attemptReconnect()`. Losing a server that had admitted the client is still
+  followed by an immediate redial (`docs/decisions/93-lossy-link-tolerance.md`).
 - Client maintenance timeouts use connection-validated internal recovery and no
   longer dispatch `serverRequiresReconnect()` overrides. Close and protocol
   failures still use that hook. Subclasses observing timeout status should use

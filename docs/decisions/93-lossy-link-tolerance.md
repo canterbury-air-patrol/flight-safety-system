@@ -95,6 +95,30 @@ of the application's `fss_client` subclass.
 A server that has not admitted the client was never counted, so silence does not
 change its status.
 
+## Redials back off until the server admits the client
+
+The check above wants `attemptReconnect()` called every second, so that call can
+no longer be what limits how often a server is dialled. The library's backoff
+used to be reset as soon as a connection was made. A server that accepts the
+connection and then drops it, because its database fail-safe is active or it
+still holds the aircraft's previous session, would have been dialled every
+second, each time with a full TLS handshake over the radio link.
+
+The backoff is now reset when the server admits the client. After losing a
+server that had admitted it, the client still redials at once. After a dial that
+connects without being admitted, it waits about 2, 4, 8 and then 10 s (each
++/-25%). 10 s rather than the 30 s used for a server that cannot be reached,
+because this one is reachable and may admit the aircraft at any moment.
+
+Dials that fail to connect keep their own delay, and connecting resets it. With
+one shared delay, a lossy link where some dials connect and some fail would push
+the wait towards 30 s, and an aircraft in a comms-loss RTL could take longer to
+get back in touch than before.
+
+A server that admits the client and then drops it is still redialled at once each
+time. One way this can repeat is two clients holding one identity with
+`duplicate_identity_policy` set to `evict_oldest`, which is not the default.
+
 ## Alternatives not taken
 
 - **`TCP_THIN_LINEAR_TIMEOUTS`**, which older kernels have. In the same
