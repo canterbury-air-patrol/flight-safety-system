@@ -656,10 +656,22 @@ TEST_CASE("server_clients: checkTimeouts disconnects timed-out client")
     sc.clientConnected(client);
     client->processMessage(std::make_shared<fss::transport::fss_message_identity>("craft"));
 
-    /* Advance time past the 1-second timeout. */
-    clock->advance(2000);
+    /* Unanswered RTT requests do not disconnect the client; silence does, and
+     * checkTimeouts() is the only thing that acts on it. */
+    client->sendRTTRequest(std::make_shared<fss::transport::fss_message_rtt_request>());
+    clock->advance(1000);
     sc.checkTimeouts();
     sc.cleanupRemovableClients();
+    REQUIRE(sc.getTotalClients() == 1);
+
+    clock->advance(1);
+    client->sendRTTRequest(std::make_shared<fss::transport::fss_message_rtt_request>());
+    sc.cleanupRemovableClients();
+    REQUIRE(sc.getTotalClients() == 1);
+
+    sc.checkTimeouts();
+    sc.cleanupRemovableClients();
+    REQUIRE(sc.getTotalClients() == 0);
 }
 
 TEST_CASE("server_clients: checkTimeouts logs warning and disconnects timed-out aircraft client")
@@ -688,6 +700,7 @@ TEST_CASE("server_clients: checkTimeouts logs warning and disconnects timed-out 
     clock->advance(1001);
     sc.checkTimeouts();
     sc.cleanupRemovableClients();
+    REQUIRE(sc.getTotalClients() == 0);
 }
 
 TEST_CASE("server_clients: checkTimeouts leaves non-timed-out clients connected")

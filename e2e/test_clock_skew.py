@@ -4,7 +4,7 @@ The server's skew-aware position-staleness gate (client_session.cpp's
 position_report handler) compares each report's client-stamped timestamp
 against the server clock, corrected by client_clock_offset_ms -- measured
 from RTT responses that carry the client's clock (todo/17 item 3), smoothed
-via EWMA, updated roughly every 10s (the RTT request cadence). Until that
+via EWMA, updated roughly every second (the RTT request cadence). Until that
 offset is learned, a skewed client's reports read as stale and are
 discarded; once learned, storage should resume.
 """

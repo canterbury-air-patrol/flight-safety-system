@@ -1,4 +1,4 @@
-"""Server sends RTT requests every 10s and records replies into assets_assetrtt."""
+"""Server sends RTT requests every second and records replies into assets_assetrtt."""
 from __future__ import annotations
 
 import pytest
@@ -16,7 +16,7 @@ def test_rtt_round_trip_recorded(db_conn, fake_client):
 
     fake_client("test1")
 
-    # RTT cadence is 10s (commit c9cbd18); give a generous window for the
+    # RTT cadence is 1s; give a generous window for the
     # first request + reply + DB insert.
     row = wait_for_row(
         db_conn,

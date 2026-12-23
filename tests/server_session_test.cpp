@@ -1322,9 +1322,8 @@ TEST_CASE("session: sendRTTRequest reconciles a response that raced the bookkeep
     /* sendRTTRequest() cannot push its outstanding-request bookkeeping entry
      * until sendMsg() returns (the id is only stamped inside that call), so a
      * response that arrives first finds no match. Prove the stray-response
-     * reconciliation path picks it up rather than leaving a bookkeeping entry
-     * that can never be answered and would eventually force a false liveness
-     * disconnect. The blocked send lets the response be processed while the
+     * reconciliation path picks it up rather than losing the evidence that the
+     * client is there. The blocked send lets the response be processed while the
      * send is still in flight — deterministic, not timing-dependent — which
      * exercises the same "no match yet" code path the real (much narrower)
      * race hits. */
@@ -1360,8 +1359,7 @@ TEST_CASE("session: sendRTTRequest reconciles a response that raced the bookkeep
     conn->setBlocked(false);
     sender.join();
 
-    /* Reconciled: last_rtt_response_time was refreshed and no outstanding
-     * entry was left behind to time out. */
+    /* Reconciled: last_rtt_response_time was refreshed. */
     REQUIRE_FALSE(session->isTimedOut());
     clock->advance(30001);
     REQUIRE(session->isTimedOut());
@@ -1621,32 +1619,6 @@ TEST_CASE("session: a freshly queued command is delivered after the poller updat
         }
     }
     REQUIRE(delivered);
-}
-
-TEST_CASE("session: RTT timeout disconnects client")
-{
-    fss_test::MockDatabase mock;
-    mock.asset_ids["craft"] = 1;
-
-    auto conn = std::make_shared<FakeConnection>();
-    conn->cert_names.push_back("craft");
-    NullClientHandler handler;
-
-    auto clock = std::make_shared<FakeClock>();
-    auto writer = make_mock_writer(mock);
-    auto session = std::make_shared<fss::server::fss_client>(conn, &mock, writer, &handler);
-    session->setClock(clock);
-    session->processMessage(std::make_shared<fss::transport::fss_message_identity>("craft"));
-
-    auto rtt_req1 = std::make_shared<fss::transport::fss_message_rtt_request>();
-    session->sendRTTRequest(rtt_req1); // queued at t=0
-
-    clock->advance(30001); // past rtt_timeout (30 s)
-
-    auto rtt_req2 = std::make_shared<fss::transport::fss_message_rtt_request>();
-    session->sendRTTRequest(rtt_req2); // triggers timeout → disconnect
-
-    REQUIRE(handler.disconnects > 0);
 }
 
 TEST_CASE("session: version handshake stores negotiated version and replies")
@@ -3783,10 +3755,10 @@ TEST_CASE("session: a failed SMM read leaves the cached settings intact")
     REQUIRE(find_sent<fss::transport::fss_message_smm_settings>(conn->sent) != nullptr);
 }
 
-TEST_CASE("session: sendRTTRequest skips second request within retry interval")
+TEST_CASE("session: RTT requests keep going out while earlier ones are unanswered (docs/decisions/93)")
 {
-    /* When two RTT requests are enqueued consecutively (clock not advanced),
-     * the second call must return early without sending a new request. */
+    /* The client counts the server as gone after enough silence, so a slow
+     * reply must not stop the requests it is listening for. */
     fss_test::MockDatabase mock;
     mock.asset_ids["craft"] = 1;
 
@@ -3799,24 +3771,94 @@ TEST_CASE("session: sendRTTRequest skips second request within retry interval")
     session->setClock(clock);
     session->processMessage(std::make_shared<fss::transport::fss_message_identity>("craft"));
 
-    auto rtt1 = std::make_shared<fss::transport::fss_message_rtt_request>();
-    auto rtt2 = std::make_shared<fss::transport::fss_message_rtt_request>();
-    session->sendRTTRequest(rtt1); /* queued at t=0 */
-
-    /* No clock advance — within the rtt_retry_interval → early return. */
-    session->sendRTTRequest(rtt2);
-
-    /* Only one rtt_request should appear on the wire. */
-    REQUIRE(count_sent<fss::transport::fss_message_rtt_request>(conn->sent) == 1);
+    for (int i = 0; i < 30; i++)
+    {
+        session->sendRTTRequest(std::make_shared<fss::transport::fss_message_rtt_request>());
+        clock->advance(1000);
+    }
+    REQUIRE(count_sent<fss::transport::fss_message_rtt_request>(conn->sent) == 30);
     REQUIRE(handler.disconnects == 0);
+
+    REQUIRE_FALSE(session->isTimedOut());
+
+    clock->advance(1);
+    REQUIRE(session->isTimedOut());
 }
 
-TEST_CASE("session: a failed RTT send creates no outstanding request and is not throttled")
+TEST_CASE("session: a late RTT reply still allows the full timeout of silence after it (docs/decisions/93)")
 {
-    /* todo/22: a failed RTT write must not create a phantom outstanding request.
-     * If it did, the retry throttle would suppress the next request and the
-     * liveness timeout would later fire against a local send failure rather than
-     * genuine peer silence. The chosen failure policy disconnects the client. */
+    /* The reply to the first request takes 20 s, then the link stalls again.
+     * The client has to be judged on how long it has been silent, not on how
+     * old the next unanswered request is. */
+    fss_test::MockDatabase mock;
+    mock.asset_ids["craft"] = 1;
+
+    auto conn = std::make_shared<FakeConnection>();
+    conn->cert_names.push_back("craft");
+    NullClientHandler handler;
+    auto clock = std::make_shared<FakeClock>();
+    auto writer = make_mock_writer(mock);
+    auto session = std::make_shared<fss::server::fss_client>(conn, &mock, writer, &handler);
+    session->setClock(clock);
+    session->processMessage(std::make_shared<fss::transport::fss_message_identity>("craft"));
+
+    auto tick = [&]() -> void {
+        session->sendRTTRequest(std::make_shared<fss::transport::fss_message_rtt_request>());
+        clock->advance(1000);
+    };
+    auto first = std::make_shared<fss::transport::fss_message_rtt_request>();
+    session->sendRTTRequest(first);
+    for (int i = 0; i < 20; i++)
+    {
+        tick();
+    }
+    session->processMessage(std::make_shared<fss::transport::fss_message_rtt_response>(first->getId()));
+
+    for (int i = 0; i < 30; i++)
+    {
+        tick();
+        REQUIRE(handler.disconnects == 0);
+        REQUIRE_FALSE(session->isTimedOut());
+    }
+    clock->advance(1);
+    REQUIRE(session->isTimedOut());
+}
+
+TEST_CASE("session: unanswered RTT requests are forgotten beyond a bound, oldest first (docs/decisions/93)")
+{
+    fss_test::MockDatabase mock;
+    mock.asset_ids["craft"] = 1;
+
+    auto conn = std::make_shared<FakeConnection>();
+    conn->cert_names.push_back("craft");
+    NullClientHandler handler;
+    auto clock = std::make_shared<FakeClock>();
+    auto writer = make_mock_writer(mock);
+    auto session = std::make_shared<fss::server::fss_client>(conn, &mock, writer, &handler);
+    session->setClock(clock);
+    session->processMessage(std::make_shared<fss::transport::fss_message_identity>("craft"));
+
+    std::vector<uint64_t> ids;
+    for (int i = 0; i < 65; i++)
+    {
+        auto request = std::make_shared<fss::transport::fss_message_rtt_request>();
+        session->sendRTTRequest(request);
+        ids.push_back(request->getId());
+    }
+    clock->advance(30001);
+    REQUIRE(session->isTimedOut());
+    /* The first was forgotten, so answering it is not proof of anything. */
+    session->processMessage(std::make_shared<fss::transport::fss_message_rtt_response>(ids.at(0)));
+    REQUIRE(session->isTimedOut());
+    session->processMessage(std::make_shared<fss::transport::fss_message_rtt_response>(ids.at(1)));
+    REQUIRE_FALSE(session->isTimedOut());
+}
+
+TEST_CASE("session: a failed RTT send creates no outstanding request and is retried")
+{
+    /* todo/22: a failed RTT write must not leave a phantom outstanding request
+     * for a reply that can never come. The chosen failure policy disconnects
+     * the client. */
     fss_test::MockDatabase mock;
     mock.asset_ids["craft"] = 5;
 
@@ -3838,8 +3880,7 @@ TEST_CASE("session: a failed RTT send creates no outstanding request and is not 
     /* Failure policy: the broken connection is reaped immediately. */
     REQUIRE(handler.disconnects > 0);
 
-    /* No outstanding request was recorded, so a second request issued within the
-     * rtt_retry_interval (clock not advanced) is NOT throttled — it is attempted
+    /* No outstanding request was recorded, so a second request is attempted
      * again rather than silently suppressed. */
     auto rtt2 = std::make_shared<fss::transport::fss_message_rtt_request>();
     session->sendRTTRequest(rtt2);

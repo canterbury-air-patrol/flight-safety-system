@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <system_error>
@@ -22,7 +23,6 @@ static auto is_valid_coordinate(double latitude, double longitude) -> bool
 }
 
 constexpr uint64_t sec_to_msec = 1000;
-constexpr uint64_t rtt_retry_interval = 10 * sec_to_msec;
 /* Staleness-discard escalation: first discard logs WARN; the Nth consecutive
  * (and every Mth after) logs an ERROR naming the suspected clock skew, so a
  * persistently skewed client is unmistakable without a per-message WARN drip. */
@@ -910,27 +910,11 @@ void fss::server::fss_client::sendRTTRequest(const std::shared_ptr<fss::transpor
      * sendMsg(), like sendCommand() and sendSMMSettings() — a connection
      * cleared by a concurrent teardown reads as a failed send (handled below
      * by reaping via clientDisconnected) instead of a null-pointer crash. */
-    bool timed_out = false;
-    {
-        std::scoped_lock guard(this->client_lock);
-        uint64_t check_now = this->clock->now_ms();
-        if (!this->outstanding_rtt_requests.empty())
-        {
-            if (check_now - this->outstanding_rtt_requests.front()->getTimeStamp() > this->client_timeout_ms)
-            {
-                timed_out = true;
-            }
-            else if (check_now - this->outstanding_rtt_requests.back()->getTimeStamp() < rtt_retry_interval)
-            {
-                return;
-            }
-        }
-    }
-    if (timed_out)
-    {
-        this->client_handler->clientDisconnected(this);
-        return;
-    }
+    /* Sent on every tick, answered or not: the requests are what tells the
+     * client that the server can still be heard, and on a lossy link a reply can
+     * be seconds late (docs/decisions/93-lossy-link-tolerance.md). Deliberately
+     * no timeout on an unanswered request here: isTimedOut() disconnects on
+     * silence, which one late or dropped reply is not. */
     uint64_t now = this->clock->now_ms();
     if (!this->sendMsg(rtt_req))
     {
@@ -958,14 +942,17 @@ void fss::server::fss_client::sendRTTRequest(const std::shared_ptr<fss::transpor
             /* The response for this very request already arrived and was
              * recorded as unmatched (see the rtt_response handler) before this
              * function could push its own bookkeeping entry. Consume it now
-             * instead of adding an outstanding entry that would otherwise
-             * never be answered and eventually force a false liveness
-             * disconnect. */
+             * instead of adding an outstanding entry that would never be
+             * answered, and count it as hearing from the client. */
             this->stray_rtt_responses.remove(stray);
             this->last_rtt_response_time = this->clock->now_ms();
         }
         else
         {
+            if (this->outstanding_rtt_requests.size() >= max_outstanding_rtt_requests)
+            {
+                this->outstanding_rtt_requests.pop_front();
+            }
             this->outstanding_rtt_requests.push_back(std::make_shared<fss_client_rtt>(now, assigned_id));
         }
     }
@@ -1577,16 +1564,18 @@ void fss::server::fss_client::processMessage(std::shared_ptr<fss::transport::fss
                 if (rtt_resp_msg != nullptr)
                 {
                     std::scoped_lock guard(this->client_lock);
-                    for (const auto &req : this->outstanding_rtt_requests)
+                    auto &outstanding = this->outstanding_rtt_requests;
+                    auto answered =
+                        std::find_if(outstanding.begin(), outstanding.end(), [&rtt_resp_msg](const auto &req) -> bool {
+                            return req->getRequestId() == rtt_resp_msg->getRequestId();
+                        });
+                    if (answered != outstanding.end())
                     {
-                        if (req->getRequestId() == rtt_resp_msg->getRequestId())
-                        {
-                            rtt_req = req;
-                        }
-                    }
-                    if (rtt_req != nullptr)
-                    {
-                        this->outstanding_rtt_requests.remove(rtt_req);
+                        rtt_req = *answered;
+                        /* Forget the earlier requests too: replies come in
+                         * order, so theirs were dropped by the client's bounded
+                         * outbound queue and are never coming. */
+                        outstanding.erase(outstanding.begin(), std::next(answered));
                         this->last_rtt_response_time = this->clock->now_ms();
                     }
                     else
@@ -1596,9 +1585,8 @@ void fss::server::fss_client::processMessage(std::shared_ptr<fss::transport::fss
                          * onto the message inside that call), so an
                          * exceptionally fast response can arrive here first and
                          * find no match. Remember it, bounded, so
-                         * sendRTTRequest() can reconcile instead of the request
-                         * being reaped as timed out despite an already-answered
-                         * peer. */
+                         * sendRTTRequest() can reconcile it and still count it as
+                         * hearing from the client. */
                         if (this->stray_rtt_responses.size() >= max_stray_rtt_responses)
                         {
                             this->stray_rtt_responses.pop_front();
