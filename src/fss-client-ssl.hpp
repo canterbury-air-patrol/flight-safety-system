@@ -300,26 +300,38 @@ private:
     std::string ca_file{""};
     std::string private_key_file{""};
     std::string public_key_file{""};
-    /* Backoff bookkeeping (last_tried, retry_count, retry_delay,
+    /* Backoff bookkeeping (last_tried, retry_count, retry_delay, refused_delay,
      * effective_delay, rng) is touched only from the single thread that runs
      * reconnect(): this server's outbound worker when the reconnection was
      * scheduled by attemptReconnect() (the normal path), or the caller's own
      * thread on the configuration-time connectTo(..., true). Those two never
      * overlap — connectTo builds a server that is not yet in any list, so
      * nothing can have queued a reconnect for it. The recv thread must NOT
-     * write these directly: when a connection closes it requests a reset via
-     * the atomic backoff_reset_requested flag, which reconnect() consumes.
+     * write these directly: when the server admits this client it requests a
+     * reset via the atomic backoff_reset_requested flag, which the next
+     * reconnect() consumes, so losing a server that had admitted us is
+     * followed by an immediate redial. Connecting alone earns no reset: a
+     * server that accepts the connection and then refuses us would be
+     * redialled on every pass (docs/decisions/93-lossy-link-tolerance.md).
      * effective_delay is the exception: getEffectiveDelay() is a public read
      * from other threads, so it is atomic. */
     uint64_t last_tried{0};
     uint64_t retry_count{0};
     static constexpr uint64_t retry_delay_start = 1000;
     static constexpr uint64_t retry_delay_cap = 30000;
+    /* Dials that connect without being admitted back off separately, to a lower
+     * cap: the server is reachable and may admit us at any time. Kept apart so
+     * that on a lossy link, where some dials connect and some do not, neither
+     * kind lengthens the other's delay. */
+    static constexpr uint64_t refused_delay_cap = 10000;
     uint64_t retry_delay{retry_delay_start};
+    uint64_t refused_delay{retry_delay_start};
     std::atomic<uint64_t> effective_delay{retry_delay_start};
     std::mt19937 rng{std::random_device{}()};
     std::atomic<bool> backoff_reset_requested{false};
     void resetBackoff();
+    /* Set effective_delay to t_delay with +/-25% jitter. */
+    void setEffectiveDelay(uint64_t t_delay);
     std::shared_ptr<flight_safety_system::IClock> clock{std::make_shared<flight_safety_system::MonotonicClock>()};
     /* Serializes message refresh with timeout validation and retry mutation.
      * Lock order: client servers_lock -> liveness_lock -> outbound_lock.
@@ -553,7 +565,14 @@ public:
         std::scoped_lock guard(this->outbound_lock);
         return std::exchange(this->reconnect_failed, false);
     }
-    void setAdmitted(bool t_admitted) { this->admitted.store(t_admitted); }
+    void setAdmitted(bool t_admitted)
+    {
+        this->admitted.store(t_admitted);
+        if (t_admitted)
+        {
+            this->backoff_reset_requested.store(true);
+        }
+    }
     /* Whether this server counts towards the reported connection status:
      * admitted, and not silent. Precondition: client servers_lock held. */
     auto isInService() const -> bool { return this->isAdmitted() && !this->silent; }

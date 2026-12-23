@@ -1288,7 +1288,15 @@ void flight_safety_system::client_ssl::fss_server::resetBackoff()
     this->last_tried = 0;
     this->retry_count = 0;
     this->retry_delay = retry_delay_start;
+    this->refused_delay = retry_delay_start;
     this->effective_delay = retry_delay_start;
+}
+
+void flight_safety_system::client_ssl::fss_server::setEffectiveDelay(uint64_t t_delay)
+{
+    int64_t jitter_range = static_cast<int64_t>(t_delay) / 4;
+    std::uniform_int_distribution<int64_t> dist(-jitter_range, jitter_range);
+    this->effective_delay = static_cast<uint64_t>(static_cast<int64_t>(t_delay) + dist(this->rng));
 }
 
 void flight_safety_system::client_ssl::fss_server::retireConnection()
@@ -1321,10 +1329,11 @@ auto flight_safety_system::client_ssl::fss_server::onStoppedWorker() -> bool
 
 auto flight_safety_system::client_ssl::fss_server::reconnect() -> bool
 {
-    /* Consume a reset requested by the recv thread (connection closed):
-     * retry immediately and restart the backoff progression. All backoff
-     * fields are only ever touched on this thread (see the header), so the
-     * atomic flag is the only cross-thread hand-off. */
+    /* Consume a reset requested by the recv thread (the server admitted us on
+     * the connection now being replaced): retry immediately and restart both
+     * backoff progressions. All backoff fields are only ever touched on this
+     * thread (see the header), so the atomic flag is the only cross-thread
+     * hand-off. */
     if (this->backoff_reset_requested.exchange(false))
     {
         this->resetBackoff();
@@ -1355,9 +1364,7 @@ auto flight_safety_system::client_ssl::fss_server::reconnect() -> bool
              * guard stops it on the next iteration. */
             this->retry_delay = std::min(this->retry_delay * 2, retry_delay_cap);
         }
-        int64_t jitter_range = static_cast<int64_t>(this->retry_delay) / 4;
-        std::uniform_int_distribution<int64_t> dist(-jitter_range, jitter_range);
-        this->effective_delay = static_cast<uint64_t>(static_cast<int64_t>(this->retry_delay) + dist(this->rng));
+        this->setEffectiveDelay(this->retry_delay);
         this->last_tried = ts;
         if (!this->reconnect_to())
         {
@@ -1411,7 +1418,12 @@ auto flight_safety_system::client_ssl::fss_server::reconnect() -> bool
              * exchanged after TLS connect, before identity. */
             this->sendVersion();
             this->sendIdentify();
-            this->resetBackoff();
+            /* Reachable, so failed dials start again from the shortest delay.
+             * The next dial still waits, unless the server admits us (see the
+             * header). */
+            this->retry_delay = retry_delay_start;
+            this->refused_delay = std::min(this->refused_delay * 2, refused_delay_cap);
+            this->setEffectiveDelay(this->refused_delay);
             return true;
         }
     }
@@ -1468,11 +1480,7 @@ void flight_safety_system::client_ssl::fss_server::processMessage(
 #endif
     if (msg->getType() == flight_safety_system::transport::message_type_closed)
     {
-        /* Connection has been closed, schedule reconnection. This runs on
-         * the recv thread, which must not touch the backoff fields directly
-         * (they belong to the reconnect-driving thread — see the header);
-         * request the reset via the atomic flag instead. */
-        this->backoff_reset_requested.store(true);
+        /* Connection has been closed, schedule reconnection. */
         this->getClient()->serverRequiresReconnect(this);
         return;
     }

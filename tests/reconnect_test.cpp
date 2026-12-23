@@ -105,6 +105,23 @@ protected:
     }
 };
 
+/* As CountingServer, but the dial connects while `reachable`. */
+class ReachableServer : public CountingServer {
+public:
+    using CountingServer::CountingServer;
+    bool reachable{true};
+protected:
+    auto reconnect_to() -> bool override
+    {
+        ++attempts;
+        if (this->reachable)
+        {
+            this->setConnection(std::make_shared<NullConnection>());
+        }
+        return this->reachable;
+    }
+};
+
 /* A client that counts serverRequiresReconnect calls, to detect a stale
  * connection's closed event being misattributed to a healthy server. */
 class ObservingClient : public flight_safety_system::client_ssl::fss_client {
@@ -228,9 +245,9 @@ TEST_CASE("reconnect: fake clock throttles attempts within retry window")
     REQUIRE(server->attempts == 1);
 }
 
-TEST_CASE("reconnect: connection close resets backoff for an immediate retry")
+TEST_CASE("reconnect: losing a server that admitted us is retried immediately")
 {
-    /* A closed connection requests a backoff reset via the atomic
+    /* Admission requests a backoff reset via the atomic
      * backoff_reset_requested hand-off (the recv thread must not touch the
      * backoff fields directly); the next reconnect() consumes it and
      * attempts immediately, even mid-retry-window. */
@@ -251,11 +268,107 @@ TEST_CASE("reconnect: connection close resets backoff for an immediate retry")
     server->reconnect();
     REQUIRE(server->attempts == 1);
 
-    /* Deliver closed as the recv thread would; the reset must take effect
-     * on the next reconnect() call. */
+    /* Deliver admission and the close as the recv thread would; the reset
+     * must take effect on the next reconnect() call. */
+    server->processMessage(std::make_shared<flight_safety_system::transport::fss_message_identity_accepted>());
     server->processMessage(std::make_shared<flight_safety_system::transport::fss_message_closed>());
     server->reconnect();
     REQUIRE(server->attempts == 2);
+}
+
+TEST_CASE("reconnect: a server that connects but never admits us is backed off")
+{
+    auto client = std::make_shared<flight_safety_system::client_ssl::fss_client>(CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE,
+                                                                                 CLIENT_PUBLIC_FILE);
+    auto server = std::make_shared<ReachableServer>(client.get(), "127.0.0.1", static_cast<uint16_t>(20597),
+                                                    CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE, CLIENT_PUBLIC_FILE);
+    auto fake = std::make_shared<FakeClock>();
+    server->setClock(fake);
+    fake->advance(1001);
+    REQUIRE(server->reconnect());
+
+    /* An RTT request is not admission. */
+    auto refuse = [&server]() {
+        server->processMessage(std::make_shared<flight_safety_system::transport::fss_message_rtt_request>());
+        server->processMessage(std::make_shared<flight_safety_system::transport::fss_message_closed>());
+    };
+
+    /* The base doubles from 2 s to the 10 s cap for a reachable server; each
+     * delay is within 25% of it. */
+    for (uint64_t base : {2000, 4000, 8000, 10000, 10000})
+    {
+        refuse();
+        const int before = server->attempts;
+        REQUIRE(server->getEffectiveDelay() >= base - base / 4);
+        REQUIRE(server->getEffectiveDelay() <= base + base / 4);
+        fake->advance(base - base / 4 - 1);
+        REQUIRE_FALSE(server->reconnect());
+        REQUIRE(server->attempts == before);
+        fake->advance(base / 2 + 2);
+        REQUIRE(server->reconnect());
+        REQUIRE(server->attempts == before + 1);
+    }
+
+    /* Once admitted, the next loss is retried at once and starts afresh. */
+    server->processMessage(std::make_shared<flight_safety_system::transport::fss_message_identity_accepted>());
+    const int before = server->attempts;
+    refuse();
+    REQUIRE(server->reconnect());
+    REQUIRE(server->attempts == before + 1);
+    REQUIRE(server->getEffectiveDelay() <= 2500);
+}
+
+TEST_CASE("reconnect: reaching a server after a long outage shortens the backoff")
+{
+    auto client = std::make_shared<flight_safety_system::client_ssl::fss_client>(CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE,
+                                                                                 CLIENT_PUBLIC_FILE);
+    auto server = std::make_shared<ReachableServer>(client.get(), "127.0.0.1", static_cast<uint16_t>(20596),
+                                                    CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE, CLIENT_PUBLIC_FILE);
+    auto fake = std::make_shared<FakeClock>();
+    server->setClock(fake);
+    server->reachable = false;
+    for (int i = 0; i < 8; ++i)
+    {
+        fake->advance(60000);
+        REQUIRE_FALSE(server->reconnect());
+    }
+    REQUIRE(server->getEffectiveDelay() >= 22500);
+
+    server->reachable = true;
+    fake->advance(60000);
+    REQUIRE(server->reconnect());
+    REQUIRE(server->getEffectiveDelay() <= 2500);
+}
+
+TEST_CASE("reconnect: refused and failed dials do not lengthen each other's backoff")
+{
+    /* A lossy link, where some dials connect and die before admission and some
+     * never connect. */
+    auto client = std::make_shared<flight_safety_system::client_ssl::fss_client>(CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE,
+                                                                                 CLIENT_PUBLIC_FILE);
+    auto server = std::make_shared<ReachableServer>(client.get(), "127.0.0.1", static_cast<uint16_t>(20595),
+                                                    CA_PUBLIC_FILE, CLIENT_PRIVATE_FILE, CLIENT_PUBLIC_FILE);
+    auto fake = std::make_shared<FakeClock>();
+    server->setClock(fake);
+    for (int i = 0; i < 4; ++i)
+    {
+        fake->advance(60000);
+        REQUIRE(server->reconnect());
+    }
+    REQUIRE(server->getEffectiveDelay() >= 7500);
+
+    /* The first failed dial waits about 2 s, not double the refused delay. */
+    server->reachable = false;
+    fake->advance(60000);
+    REQUIRE_FALSE(server->reconnect());
+    REQUIRE(server->getEffectiveDelay() <= 2500);
+
+    /* The refused delay carries on from where it was. */
+    server->reachable = true;
+    fake->advance(60000);
+    REQUIRE(server->reconnect());
+    REQUIRE(server->getEffectiveDelay() >= 7500);
+    REQUIRE(server->getEffectiveDelay() <= 12500);
 }
 
 TEST_CASE("reconnect: fake clock exposes exponential backoff growth")

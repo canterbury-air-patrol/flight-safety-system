@@ -1315,7 +1315,7 @@ void fss::server::fss_client::processMessage(std::shared_ptr<fss::transport::fss
                      * from a genuinely unknown asset below (todo/60), so a
                      * read outage reads as a DB incident, not a fleet of bad
                      * CNs. A client whose identify lands here will redial and
-                     * be rejected again on every reconnect tick until the
+                     * be rejected again, at its own backoff, until the
                      * outage clears. */
                     FSS_LOG_ERROR("server",
                                   "Rejecting identity '" << client_name << "': asset lookup failed (DB read error)");
