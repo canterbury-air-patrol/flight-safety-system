@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server. A client is now disconnected only for `client_timeout` without any
   response, not for one response that is late or was dropped
   (`docs/decisions/93-lossy-link-tolerance.md`).
+- The client stops counting a server as connected after 25 s without a message,
+  so an application can act on comms loss within 30 s, and counts it again on
+  the next message. The connection stays open until the existing 30 s timeout.
+  It is noticed by `attemptReconnect()`, which a flight-safety client should
+  call every second (`docs/decisions/93-lossy-link-tolerance.md`).
 - Client maintenance timeouts use connection-validated internal recovery and no
   longer dispatch `serverRequiresReconnect()` overrides. Close and protocol
   failures still use that hook. Subclasses observing timeout status should use

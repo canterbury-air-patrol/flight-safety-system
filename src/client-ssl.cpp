@@ -266,6 +266,15 @@ void flight_safety_system::client_ssl::fss_client::attemptReconnect()
         this->requireReconnect(server, connection);
     }
 
+    /* After (b), so a server past the longer timeout is reported once, by its
+     * reconnect. */
+    std::list<std::shared_ptr<fss_server>> silence_candidates;
+    for (const auto &[server, connection] : servers_snapshot)
+    {
+        silence_candidates.push_back(server);
+    }
+    this->checkForSilence(silence_candidates);
+
     /* Phase (c): snapshot reconnect_servers, refresh configuration outside the
      * lock, then consume success, promote, or schedule under the lock.
      *
@@ -426,7 +435,7 @@ auto flight_safety_system::client_ssl::fss_client::getServerStats() const -> std
         {
             for (const auto &server : *list)
             {
-                held.push_back({server, server->isLearned(), server->isAdmitted()});
+                held.push_back({server, server->isLearned(), server->isInService()});
             }
         }
     }
@@ -692,10 +701,11 @@ auto flight_safety_system::client_ssl::fss_client::countAdmittedLocked() const -
      * is only ever true for a connection that has earned it: it is cleared
      * when that connection closes (requireReconnect) and when its dial turns
      * out to have failed (attemptReconnect), so a server waiting in
-     * reconnect_servers does not inherit admission it no longer has. */
+     * reconnect_servers does not inherit admission it no longer has. A server
+     * that has gone silent keeps its admission but is not counted. */
     auto admitted = [](const auto &list) -> size_t {
         return static_cast<size_t>(
-            std::count_if(list.begin(), list.end(), [](const auto &server) -> bool { return server->isAdmitted(); }));
+            std::count_if(list.begin(), list.end(), [](const auto &server) -> bool { return server->isInService(); }));
     };
     return admitted(this->servers) + admitted(this->reconnect_servers);
 }
@@ -719,6 +729,48 @@ void flight_safety_system::client_ssl::fss_client::serverAdmitted(flight_safety_
         }
         server->setAdmitted(true);
     }
+    this->notifyConnectionStatus();
+}
+
+void flight_safety_system::client_ssl::fss_client::checkForSilence(
+    const std::list<std::shared_ptr<fss_server>> &candidates)
+{
+    bool changed = false;
+    for (const auto &server : candidates)
+    {
+        /* Sampled before locking: the injectable clock may re-enter the client. */
+        const uint64_t now = server->clock->now_ms();
+        std::scoped_lock lock(this->servers_lock);
+        /* Only live servers. One waiting to reconnect was reported when its
+         * connection ended, or has just been admitted on a new one and is live
+         * from the next pass. */
+        if (std::find(this->servers.begin(), this->servers.end(), server) != this->servers.end() &&
+            server->markSilent(now))
+        {
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        this->notifyConnectionStatus();
+    }
+}
+
+void flight_safety_system::client_ssl::fss_client::serverHeardAgain(
+    flight_safety_system::client_ssl::fss_server *server)
+{
+    if (server == nullptr)
+    {
+        return;
+    }
+    {
+        std::scoped_lock lock(this->servers_lock);
+        if (!server->clearSilent())
+        {
+            return;
+        }
+    }
+    FSS_LOG_INFO("client", "Heard from " << server->getAddress() << ":" << server->getPort() << " again");
     this->notifyConnectionStatus();
 }
 
@@ -781,6 +833,11 @@ void flight_safety_system::client_ssl::fss_client::requireReconnect(
         {
             server->invalidateReconnect();
             server->setAdmitted(false);
+            if (!liveness_guard.owns_lock())
+            {
+                liveness_guard = std::unique_lock<std::mutex>(server->liveness_lock);
+            }
+            server->silent = false;
         }
     }
     this->notifyConnectionStatus();
@@ -1376,6 +1433,28 @@ auto flight_safety_system::client_ssl::fss_server::isServerTimedOut() -> bool
     return now > last_received && now - last_received > this->server_timeout_ms;
 }
 
+auto flight_safety_system::client_ssl::fss_server::markSilent(uint64_t t_now_ms) -> bool
+{
+    std::scoped_lock guard(this->liveness_lock);
+    auto last_received = this->last_message_received_time.load(std::memory_order_relaxed);
+    if (this->silent || !this->isAdmitted() || !this->liveness_active.load(std::memory_order_relaxed) ||
+        t_now_ms <= last_received || t_now_ms - last_received <= this->silence_limit_ms)
+    {
+        return false;
+    }
+    this->silent = true;
+    FSS_LOG_WARN("client", "Nothing received from " << this->address << ":" << this->port << " for "
+                                                    << t_now_ms - last_received
+                                                    << " ms; no longer counting it as connected");
+    return true;
+}
+
+auto flight_safety_system::client_ssl::fss_server::clearSilent() -> bool
+{
+    std::scoped_lock guard(this->liveness_lock);
+    return std::exchange(this->silent, false);
+}
+
 void flight_safety_system::client_ssl::fss_server::processMessage(
     std::shared_ptr<flight_safety_system::transport::fss_message> msg)
 {
@@ -1406,10 +1485,16 @@ void flight_safety_system::client_ssl::fss_server::processMessage(
          * timestamp still held its previous (or zero) value — an instant
          * spurious timeout. */
         auto now = this->clock->now_ms();
+        bool was_silent = false;
         {
             std::scoped_lock guard(this->liveness_lock);
             this->last_message_received_time.store(now, std::memory_order_relaxed);
             this->liveness_active.store(true, std::memory_order_release);
+            was_silent = this->silent;
+        }
+        if (was_silent)
+        {
+            this->getClient()->serverHeardAgain(this);
         }
         /* Before the handlers below run (see admits_client): admission is
          * established the moment the message arrives, and an aircraft acting on

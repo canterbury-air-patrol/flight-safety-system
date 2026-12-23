@@ -38,7 +38,8 @@ constexpr size_t default_max_learned_servers = 16;
 
 /* One known server as seen by fss_client::getServerStats(). `admitted` is the
  * same predicate connectionStatusChange() counts (todo/79): a server that
- * completed TLS and was then refused at admission is not service. */
+ * completed TLS and was then refused at admission is not service, and nor is one
+ * that has gone silent (see fss_server::setSilenceLimitMs()). */
 struct server_stats {
     std::string address;
     uint16_t port;
@@ -130,6 +131,9 @@ private:
      * only on status-change edges: serverAdmitted() returns before counting
      * once a server is already admitted, so this is not a per-message cost. */
     auto countAdmittedLocked() const -> size_t;
+    /* Stop counting servers that have been silent for too long, and report the
+     * status if there were any. Leaves their connections open. */
+    void checkForSilence(const std::list<std::shared_ptr<fss_server>> &candidates);
     virtual void connectionStatusChange(flight_safety_system::client_ssl::connection_status status);
 protected:
     void setAssetName(std::string t_asset_name);
@@ -172,7 +176,10 @@ public:
      * become live within the same call that first schedules it — the following
      * pass is the one that promotes it. Also the point at which servers dropped
      * by server-list expiry are torn down, so it must keep being called for
-     * that to happen. */
+     * that to happen. It is also what notices a server that has gone silent, so
+     * comms loss is reported up to one calling interval late: a flight-safety
+     * client should call it every second. The dial backoff is separate, so
+     * frequent calls do not mean frequent dials. */
     virtual void attemptReconnect();
     virtual void disconnect();
     /* Fan a message out to every currently connected server. NON-BLOCKING
@@ -245,6 +252,10 @@ public:
      * Called from fss_server::processMessage() on the first message of a type
      * the server sends only to a client it has admitted. */
     void serverAdmitted(fss_server *server);
+    /* A server that had gone silent has been heard from again: count it as
+     * service once more and report the status. Called from
+     * fss_server::processMessage(). */
+    void serverHeardAgain(fss_server *server);
     virtual void updateServers(const std::shared_ptr<flight_safety_system::transport::fss_message_server_list> &msg);
     /* Called for every command, with the originating server (the connection the
      * command arrived on). A subclass that needs to reply to that specific
@@ -317,6 +328,15 @@ private:
     std::atomic<bool> liveness_active{false};
     std::atomic<uint64_t> last_message_received_time{0};
     uint64_t server_timeout_ms{30000};
+    /* How long a server may be silent before it stops counting as service. Kept
+     * below server_timeout_ms so that the application hears of comms loss in
+     * time to act on it within 30 s, while the connection stays open and can
+     * still recover (docs/decisions/93-lossy-link-tolerance.md). */
+    uint64_t silence_limit_ms{25000};
+    /* True while the server is over that limit. Written under the client's
+     * servers_lock and this object's liveness_lock together, so holding either
+     * is enough to read it. */
+    bool silent{false};
     /* Learned-server bookkeeping
      * (docs/decisions/66-67-client-outbound-fanout.md). Owned by the fss_client
      * rather than by this object: both are read and written only under
@@ -534,9 +554,20 @@ public:
         return std::exchange(this->reconnect_failed, false);
     }
     void setAdmitted(bool t_admitted) { this->admitted.store(t_admitted); }
+    /* Whether this server counts towards the reported connection status:
+     * admitted, and not silent. Precondition: client servers_lock held. */
+    auto isInService() const -> bool { return this->isAdmitted() && !this->silent; }
+    /* Both return whether the flag changed. Precondition: client servers_lock
+     * held. markSilent() re-checks the last message under liveness_lock, so a
+     * message that arrived since t_now_ms was read is never overlooked. */
+    auto markSilent(uint64_t t_now_ms) -> bool;
+    auto clearSilent() -> bool;
     auto getLastSeenMs() const -> uint64_t { return this->last_seen_ms; }
     void setLastSeenMs(uint64_t t_now_ms) { this->last_seen_ms = t_now_ms; }
     void setServerTimeoutMs(uint64_t ms) { this->server_timeout_ms = ms; }
+    /* A limit at or above the server timeout has no effect: the reconnect at
+     * that timeout reports the loss instead. */
+    void setSilenceLimitMs(uint64_t ms) { this->silence_limit_ms = ms; }
     auto isServerTimedOut() -> bool;
     auto getEffectiveDelay() const -> uint64_t { return this->effective_delay; }
 };
