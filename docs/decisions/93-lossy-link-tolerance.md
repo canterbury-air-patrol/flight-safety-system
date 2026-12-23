@@ -1,0 +1,65 @@
+# 93 — Tolerating a lossy link: TCP retries wait at most 1 s
+
+**Decided** 2026-12-23. `tcp_retry_cap_ms` in `src/transport.hpp`, applied to
+every client and server connection by `set_tcp_keepalive()`.
+
+## Context
+
+When a packet is lost, TCP waits before sending it again, and doubles the wait
+after each failure, up to 120 s by default. Everything sent later is held back
+behind the lost packet. On a lossy radio link most of the silence an aircraft
+sees is therefore TCP waiting, not the link: packets would get through, but
+nothing is being sent.
+
+An aircraft that hears nothing from any server has to return to launch, so
+those waits turn a usable link into a failsafe.
+
+The effect was measured in the cap-tests repository with 20 simulated clients
+per link and loss applied in both directions (its `todo/37`), using the
+equivalent `net.ipv4.tcp_rto_max_ms` sysctl. Two runs, default against a 1 s
+cap:
+
+| Link | Connections lost | Median worst silence |
+|---|---|---|
+| 50% loss | 20 and 24 → 0 and 0 | 47.5 and 29.8 s → 8.5 and 7.7 s |
+| 80% loss | 20 and 20 → 4 and 6 | 83.7 and 83.1 s → 17.3 and 18.6 s |
+
+## Decision
+
+Set `TCP_RTO_MAX_MS` to 1000, the lowest value the kernel accepts, on each
+connected and accepted socket. Set by the program, not by sysctl, so that it
+applies wherever the library is used and to no other traffic on the host.
+
+Each end's cap shortens only its own retries, so both ends need it.
+
+`TCP_USER_TIMEOUT` (`26-client-send-timeout.md`) still decides when a
+connection with unacknowledged data is given up: 30 s by default, with or
+without the cap. The cap makes TCP give up sooner in two other cases, because
+the kernel also limits the number of tries (`net.ipv4.tcp_retries2`, 15 by
+default) and they now come 1 s apart. Measured on Linux 7.0:
+
+- **The peer stops reading, and then the link goes silent:** about 15 s instead
+  of 30 s. Accepted: FSS messages are small, so a full receive window means the
+  peer is already stuck, and any reply from it restarts the count.
+- **`tcp_user_timeout_ms` set to 0:** about 15 s instead of about 15 minutes. 0
+  is therefore stricter than the default, not more tolerant.
+
+The option needs Linux 6.15. On an older kernel the connection carries on with
+the kernel's own backoff and one warning is logged per process.
+
+The cap is applied once connected. The client's handshake keeps the default
+backoff, which `TCP_SYNCNT` already limits to two retries. (The sysctl used for
+the measurements covers the handshake too.)
+
+A link whose round trip is longer than 1 s would have data sent again that was
+not lost. The measurements used round trips well below that; if such a link is
+ever used, raise the cap.
+
+## Alternatives not taken
+
+- **`TCP_THIN_LINEAR_TIMEOUTS`**, which older kernels have. In the same
+  measurements it lost 4 and 9 connections at 50% loss and 20 and 22 at 80%,
+  and did not speed up recovery from a 20 s blackout.
+- **UDP heartbeats.** These would avoid TCP's ordering altogether, but need a
+  second authenticated channel. Worth revisiting if 80% loss has to be
+  tolerated: the cap alone still leaves some silences over 25 s there.

@@ -414,8 +414,9 @@ public:
      * can stall into a half-dead peer before the kernel errors the connection
      * out. Must be called BEFORE connectTo() — it is applied to the socket at
      * connect time and has no effect afterwards, nor on a server-accepted
-     * connection. 0 means the kernel default (no user timeout); per tcp(7)
-     * values are milliseconds. */
+     * connection. Milliseconds. 0 sets no user timeout, which is not the most
+     * tolerant choice: with the 1 s retry cap the kernel then gives up after
+     * about 15 s (docs/decisions/93-lossy-link-tolerance.md). */
     void setTcpUserTimeoutMs(unsigned int ms) { this->tcp_user_timeout_ms = ms; }
     auto getTcpUserTimeoutMs() const -> unsigned int { return this->tcp_user_timeout_ms; }
     virtual auto connectTo(const std::string &address, uint16_t port) -> bool;

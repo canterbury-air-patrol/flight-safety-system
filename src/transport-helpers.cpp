@@ -1,3 +1,5 @@
+#include <atomic>
+#include <cerrno>
 #include <string>
 #include <cstring>
 
@@ -67,6 +69,28 @@ auto convert_str_to_sa(const std::string &addr, uint16_t port, struct sockaddr_s
     return family != AF_UNSPEC;
 }
 
+static void set_tcp_retry_cap(int fd)
+{
+    int val = tcp_retry_cap_ms;
+    if (setsockopt(fd, IPPROTO_TCP, TCP_RTO_MAX_MS, &val, sizeof(val)) == 0)
+    {
+        return;
+    }
+    if (errno != ENOPROTOOPT)
+    {
+        FSS_PERROR("transport", "setsockopt TCP_RTO_MAX_MS failed");
+        return;
+    }
+    /* Kernel older than 6.15. The connection still works, so carry on; warn
+     * once per process, because reconnects on a bad link would repeat it. */
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true))
+    {
+        FSS_LOG_WARN("transport", "Kernel cannot cap the TCP retry wait (needs Linux 6.15 or later); "
+                                  "connections will tolerate less packet loss");
+    }
+}
+
 void set_tcp_keepalive(int fd, unsigned int tcp_user_timeout_ms) // NOLINT(bugprone-easily-swappable-parameters)
 {
     int val = 1;
@@ -92,7 +116,7 @@ void set_tcp_keepalive(int fd, unsigned int tcp_user_timeout_ms) // NOLINT(bugpr
 #ifdef TCP_USER_TIMEOUT
     /* Keepalive probes only fire on an idle connection; once unacked data is
      * in flight the kernel falls back to the retransmission timeout
-     * (~15 minutes), so a blocking send() into a black-holed peer can stall
+     * (~15 minutes, or ~15 s with the retry cap below), so a blocking send() into a black-holed peer can stall
      * a sender thread for that long. TCP_USER_TIMEOUT bounds how long
      * transmitted data may stay unacknowledged before the kernel errors the
      * connection out. The default (default_tcp_user_timeout_ms, 30 s) matches
@@ -108,4 +132,5 @@ void set_tcp_keepalive(int fd, unsigned int tcp_user_timeout_ms) // NOLINT(bugpr
         FSS_PERROR("transport", "setsockopt TCP_USER_TIMEOUT failed");
     }
 #endif
+    set_tcp_retry_cap(fd);
 }

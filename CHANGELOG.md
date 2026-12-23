@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed persistence with its evidence (todo/77).
 
 ### Changed
+- Cap the wait between TCP retransmissions at 1 s on client and server
+  connections, so a lossy link delivers messages again soon after packets get
+  through. Needs Linux 6.15 or later on both ends for the full effect; an older
+  kernel logs one warning and keeps its own backoff. With the cap, a
+  `tcp_user_timeout_ms` of 0 gives up on unacknowledged data after about 15 s
+  instead of about 15 minutes, so it is stricter than the 30 s default
+  (`docs/decisions/93-lossy-link-tolerance.md`).
 - Client maintenance timeouts use connection-validated internal recovery and no
   longer dispatch `serverRequiresReconnect()` overrides. Close and protocol
   failures still use that hook. Subclasses observing timeout status should use
