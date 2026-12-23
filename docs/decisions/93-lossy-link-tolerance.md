@@ -55,6 +55,24 @@ A link whose round trip is longer than 1 s would have data sent again that was
 not lost. The measurements used round trips well below that; if such a link is
 ever used, raise the cap.
 
+## The server's heartbeat does not wait for replies
+
+The server sends each client an RTT request every second, and an aircraft with
+nothing else to listen to relies on them to know the server is there. The server
+used to hold back the next request for up to 10 s while one was unanswered, so
+one slow reply silenced it. It now sends every second regardless.
+
+The server used to disconnect a client once any single request had gone
+unanswered for `client_timeout` (30 s by default). With a request every second
+that would punish a slow client: if a reply came 20 s late, the next request
+would already be 19 s old, and 11 s of silence would end the connection. That
+check is gone. The server disconnects a client after `client_timeout` without
+any response, which it already checked separately.
+
+Some requests are never answered. After a gap they can arrive together, more
+than the client's outbound queue holds, and it drops the oldest replies. A
+response therefore also clears every earlier request.
+
 ## Alternatives not taken
 
 - **`TCP_THIN_LINEAR_TIMEOUTS`**, which older kernels have. In the same

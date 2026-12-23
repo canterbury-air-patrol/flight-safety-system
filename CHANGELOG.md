@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tcp_user_timeout_ms` of 0 gives up on unacknowledged data after about 15 s
   instead of about 15 minutes, so it is stricter than the 30 s default
   (`docs/decisions/93-lossy-link-tolerance.md`).
+- Keep sending the 1 Hz RTT request while earlier ones are unanswered, instead of
+  waiting up to 10 s, so a slow reply on a lossy link does not silence the
+  server. A client is now disconnected only for `client_timeout` without any
+  response, not for one response that is late or was dropped
+  (`docs/decisions/93-lossy-link-tolerance.md`).
 - Client maintenance timeouts use connection-validated internal recovery and no
   longer dispatch `serverRequiresReconnect()` overrides. Close and protocol
   failures still use that hook. Subclasses observing timeout status should use

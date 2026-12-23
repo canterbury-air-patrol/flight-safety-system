@@ -51,9 +51,8 @@ fail-safe does **not** trip on a stall: frozen-DB writes hang, they do not fail.
 
 Two findings from that verification worth remembering:
 
-- Server RTT requests flow at ~1/s — a fresh request whenever none is
-  outstanding. `rtt_retry_interval` only throttles *re-requests* while one is
-  unanswered.
+- Server RTT requests flow at ~1/s, whether or not earlier ones have been
+  answered.
 - The first version of that test opened its counting window *before* the freeze
   landed, letting in-flight sends mask a genuine wedge. The window now opens
   post-freeze plus a settle.

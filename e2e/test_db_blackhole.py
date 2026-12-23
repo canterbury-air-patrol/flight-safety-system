@@ -16,15 +16,13 @@ DB errors) and test_slow_db_does_not_stall.py (a politely blocking lock).
 Liveness is observed client-side: fake_client logs RCVD_RTT_REQ for each RTT
 request, and RTT requests are sent by the same per-second main-loop tick that
 drives command dispatch and the fail-safe. A healthy client sees ~1 request
-per second: the tick sends a fresh request whenever none is outstanding, and
-rtt_retry_interval (src/client_session.cpp) only throttles re-requests while
-one is unanswered. On the pre-fix binary the tick wedges inside db_ping
-within 1s of the freeze and the flow stops entirely (verified by probing the
-pre-fix binary: 0 new requests over a 60s freeze, after the single request
-enqueued before the wedge landed). The counting window therefore starts
-*after* the pause takes effect plus a settle: sends already in flight when
-the freezer lands must not leak into the count — with a ~1/s flow that leak
-alone once masked a wedge.
+per second, whether or not it has answered the earlier ones. On the pre-fix
+binary the tick wedges inside db_ping within 1s of the freeze and the flow
+stops entirely (verified by probing the pre-fix binary: 0 new requests over a
+60s freeze, after the single request enqueued before the wedge landed). The
+counting window therefore starts *after* the pause takes effect plus a settle:
+sends already in flight when the freezer lands must not leak into the count —
+with a ~1/s flow that leak alone once masked a wedge.
 
 The fail-safe must NOT trip: a frozen DB makes writes hang, not fail, so
 write_failure_count() never moves — pinning that a stall is not misclassified

@@ -84,5 +84,5 @@ live e2e database by a test.
 - Tests should be idempotent — do not depend on row IDs or auto-increment
   values from a previous test.
 - Wall-clock waits are unavoidable because the fake-client's send cadence is
-  5s and the server's RTT cadence is 10s. Use `conftest.wait_for_row` to
+  5s and the server's RTT cadence is 1s. Use `conftest.wait_for_row` to
   poll the DB rather than bare `time.sleep` wherever possible.

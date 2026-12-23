@@ -383,6 +383,10 @@ private:
      * may synchronously flush an identification callback that reads the DB. */
     std::mutex lifecycle_lock{};
     std::atomic<bool> disconnect_requested{false};
+    /* Unanswered requests, oldest first. One is added each second, so the cap is
+     * over a minute of them; past it the oldest is forgotten, and a reply to it
+     * no longer counts. Raise it if replies can take longer than that. */
+    static constexpr size_t max_outstanding_rtt_requests = 64;
     std::list<std::shared_ptr<fss_client_rtt>> outstanding_rtt_requests{};
     /* Responses that arrived before sendRTTRequest() could push its matching
      * outstanding entry (todo/35 — see the rtt_response handler and
