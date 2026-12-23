@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   API and TLS connection layout change. **Consumers must rebuild.**
 
 ### Fixed
+- Report the true connection status when it changes on two threads at once. Two
+  servers closing together could leave the application told that one was still
+  connected, so an aircraft would not start its comms-loss RTL.
+  `connectionStatusChange()` now always reports the current status, so changes
+  that overlap may be merged into one report or reported twice.
 - Make a staleness-gated position stream visible: count discards per session
   (`getStalenessDiscarded()`), repeat the clock-skew error at least once a minute
   regardless of report rate, and log when positions are accepted again

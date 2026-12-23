@@ -706,12 +706,11 @@ void flight_safety_system::client_ssl::fss_client::serverAdmitted(flight_safety_
     {
         return;
     }
-    /* Same shape as serverRequiresReconnect below: mutate and count under the
-     * lock, notify outside it. Notify only on the false->true edge — the
+    /* Same shape as serverRequiresReconnect below: mutate under the lock,
+     * notify outside it. Notify only on the false->true edge — the
      * signals that establish admission are ordinary traffic and keep arriving,
      * and re-reporting an unchanged status on every one of them would be a
      * callback storm for the application. */
-    size_t count = 0;
     {
         std::scoped_lock lock(this->servers_lock);
         if (server->isAdmitted())
@@ -719,9 +718,8 @@ void flight_safety_system::client_ssl::fss_client::serverAdmitted(flight_safety_
             return;
         }
         server->setAdmitted(true);
-        count = this->countAdmittedLocked();
     }
-    this->connectionStatusChange(status_for_server_count(count));
+    this->notifyConnectionStatus();
 }
 
 void flight_safety_system::client_ssl::fss_client::serverRequiresReconnect(
@@ -733,15 +731,13 @@ void flight_safety_system::client_ssl::fss_client::serverRequiresReconnect(
 void flight_safety_system::client_ssl::fss_client::requireReconnect(
     fss_server *server, const std::shared_ptr<transport::fss_connection> &timed_out_connection)
 {
-    /* Perform the list mutation under the lock, then derive the connection
-     * status from the resulting server count and invoke the virtual callback
-     * outside the lock.  connectionStatusChange() may re-enter the client
+    /* Perform the list mutation under the lock, then report the resulting
+     * connection status outside it.  connectionStatusChange() may re-enter the client
      * (e.g. call sendMsgAll or attemptReconnect), so the lock must not be
      * held when it is called. */
     /* Sample the injectable clock before locking: it may re-enter the client.
      * A later refresh can have a timestamp newer than this sample. */
     uint64_t now = timed_out_connection != nullptr ? server->clock->now_ms() : 0;
-    size_t count = 0;
     {
         std::scoped_lock lock(this->servers_lock);
         std::unique_lock<std::mutex> liveness_guard;
@@ -786,9 +782,8 @@ void flight_safety_system::client_ssl::fss_client::requireReconnect(
             server->invalidateReconnect();
             server->setAdmitted(false);
         }
-        count = this->countAdmittedLocked();
     }
-    this->connectionStatusChange(status_for_server_count(count));
+    this->notifyConnectionStatus();
 }
 
 void flight_safety_system::client_ssl::fss_client::notifyConnectionStatus()
@@ -796,12 +791,21 @@ void flight_safety_system::client_ssl::fss_client::notifyConnectionStatus()
     /* Read the server count under the lock, then release before invoking the
      * virtual user callback: connectionStatusChange() may re-enter the client
      * (e.g. call sendMsgAll), so holding the lock across it would deadlock. */
-    size_t count = 0;
-    {
+    auto current = [this]() -> connection_status {
         std::scoped_lock lock(this->servers_lock);
-        count = this->countAdmittedLocked();
+        return status_for_server_count(this->countAdmittedLocked());
+    };
+    /* Another thread can change the count and report it while this report is on
+     * its way to the callback, so this one can land last while being out of
+     * date. Read the count again after each report until it matches what was
+     * reported. That holds only while every report goes through here. */
+    auto status = current();
+    this->connectionStatusChange(status);
+    for (auto latest = current(); latest != status; latest = current())
+    {
+        status = latest;
+        this->connectionStatusChange(status);
     }
-    this->connectionStatusChange(status_for_server_count(count));
 }
 
 void flight_safety_system::client_ssl::fss_client::connectionStatusChange(
