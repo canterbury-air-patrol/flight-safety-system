@@ -446,3 +446,138 @@ TEST_CASE("status: two servers closing at once are not left reported as connecte
     client->serverRequiresReconnect(a.get());
     REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
 }
+
+/* ── comms loss reported before the connection is given up ─────
+ * docs/decisions/93-lossy-link-tolerance.md */
+
+TEST_CASE("silence: comms loss is reported after 25 s with the connection left open (docs/decisions/93)")
+{
+    auto client = std::make_shared<TestClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto server = add_admitted_server(*client, clock, 9999);
+    auto connection = server->getConnection();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+    REQUIRE(client->status_changes == 1);
+
+    /* The limit is pinned by literal on purpose: an aircraft has 30 s from the
+     * last message to be returning to launch. */
+    clock->advance(25000);
+    client->attemptReconnect();
+    REQUIRE(client->status_changes == 1);
+
+    clock->advance(1);
+    client->attemptReconnect();
+    REQUIRE(client->status_changes == 2);
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
+    REQUIRE_FALSE(client->getServerStats().at(0).admitted);
+
+    /* Reported once, not on every pass, and nothing was torn down. */
+    clock->advance(1000);
+    client->attemptReconnect();
+    REQUIRE(client->status_changes == 2);
+    REQUIRE(server->getConnection() == connection);
+    REQUIRE(server->reconnects.load() == 0);
+
+    /* Any message on the same connection restores it, even one that does not
+     * itself prove admission. */
+    server->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    REQUIRE(client->status_changes == 3);
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+    REQUIRE(client->getServerStats().at(0).admitted);
+
+    /* And the next silence is reported again. */
+    clock->advance(25001);
+    client->attemptReconnect();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
+}
+
+TEST_CASE("silence: only the silent server stops counting (docs/decisions/93)")
+{
+    auto client = std::make_shared<TestClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto quiet = add_admitted_server(*client, clock, 9998);
+    auto talking = add_admitted_server(*client, clock, 9999);
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_2_OR_MORE);
+
+    clock->advance(20000);
+    talking->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    clock->advance(5001);
+    client->attemptReconnect();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+}
+
+TEST_CASE("silence: a server that never admitted the client changes nothing (docs/decisions/93)")
+{
+    auto client = std::make_shared<TestClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto server = std::make_shared<AlwaysConnectedServer>(client.get(), "127.0.0.1", uint16_t{9999}, "", "", "");
+    server->setClock(clock);
+    server->setConnection(std::make_shared<FakeConnection>());
+    client->add(server);
+    server->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+
+    clock->advance(25001);
+    client->attemptReconnect();
+    server->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    REQUIRE(client->status_changes == 0);
+}
+
+TEST_CASE("silence: a message overtaking the loss report wins (docs/decisions/93)")
+{
+    /* The server is heard from while the loss is being reported, so the loss
+     * lands last. The client must not be left believing it. */
+    auto client = std::make_shared<OvertakenClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto server = add_admitted_server(*client, clock, 9999);
+
+    clock->advance(25001);
+    client->during_callback = [&]() -> void {
+        server->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    };
+    client->attemptReconnect();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+}
+
+TEST_CASE("silence: a server that stays silent is still reconnected, and then counts again (docs/decisions/93)")
+{
+    auto client = std::make_shared<TestClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto server = add_admitted_server(*client, clock, 9999);
+
+    clock->advance(25001);
+    client->attemptReconnect();
+    REQUIRE(server->reconnects.load() == 0);
+    clock->advance(5000);
+    client->attemptReconnect();
+    REQUIRE(fss_test::wait_for([&]() -> bool { return server->reconnects.load() == 1; }));
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
+
+    /* The new connection starts clean: admission is the only thing left to
+     * report, with nothing said about the old silence first. */
+    const int before = client->status_changes;
+    server->processMessage(std::make_shared<fss::transport::fss_message_server_list>());
+    REQUIRE(client->status_changes == before + 1);
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+}
+
+TEST_CASE("silence: a server heard from while another is given up on still counts (docs/decisions/93)")
+{
+    /* Both are silent; b is torn down just as a is heard from again. The report
+     * for b must not leave the client believing that a is gone too. */
+    auto client = std::make_shared<OvertakenClient>();
+    auto clock = std::make_shared<FakeClock>();
+    auto a = add_admitted_server(*client, clock, 9998);
+    auto b = add_admitted_server(*client, clock, 9999);
+    clock->advance(2000);
+    a->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    clock->advance(25001);
+    client->attemptReconnect();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_DISCONNECTED);
+
+    clock->advance(3000); /* b is past 30 s, a is not */
+    client->during_callback = [&]() -> void {
+        a->processMessage(std::make_shared<fss::transport::fss_message_rtt_request>());
+    };
+    client->attemptReconnect();
+    REQUIRE(client->last_status == fss::client_ssl::CLIENT_CONNECTION_STATUS_CONNECTED_1_SERVER);
+}

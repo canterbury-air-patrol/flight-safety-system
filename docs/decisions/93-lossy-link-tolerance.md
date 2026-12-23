@@ -73,6 +73,28 @@ Some requests are never answered. After a gap they can arrive together, more
 than the client's outbound queue holds, and it drops the oldest replies. A
 response therefore also clears every earlier request.
 
+## Comms loss is reported before the connection is given up
+
+An aircraft has to be returning to launch within 30 s of the last message it
+received from any server. The client used to notice silence only at its 30 s
+server timeout, which left no time to act, and noticing it closed the
+connection.
+
+The two are now separate. After 25 s of silence (`silence_limit_ms`) a server
+stops counting towards the reported connection status, and
+`connectionStatusChange()` says so. The connection stays open, telemetry is still
+sent on it, and the next message makes the server count again. At 30 s the
+connection is closed and redialled, as before.
+
+25 s leaves 5 s for the check interval and the aircraft's own response. The check
+runs in `attemptReconnect()`, so an application that calls it less often than
+every few seconds uses up that margin. It does not have a thread of its own
+because a status callback from a library thread would race with the destruction
+of the application's `fss_client` subclass.
+
+A server that has not admitted the client was never counted, so silence does not
+change its status.
+
 ## Alternatives not taken
 
 - **`TCP_THIN_LINEAR_TIMEOUTS`**, which older kernels have. In the same
