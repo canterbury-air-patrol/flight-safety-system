@@ -2,6 +2,18 @@
 #include <cstdint>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+
+/* Linux 6.15 added this option; the build host's headers may be older than the
+ * kernel the program runs on. */
+#ifndef TCP_RTO_MAX_MS
+#define TCP_RTO_MAX_MS 44
+#endif
+
+/* Longest wait between TCP retransmissions, applied to every connection by
+ * set_tcp_keepalive(). 1000 is the lowest value the kernel accepts. See
+ * docs/decisions/93-lossy-link-tolerance.md. */
+static constexpr int tcp_retry_cap_ms = 1000;
 
 auto convert_str_to_sa(const std::string &addr, uint16_t port, struct sockaddr_storage *sa) -> bool;
 /* tcp_user_timeout_ms is the TCP_USER_TIMEOUT to apply (todo/26); pass

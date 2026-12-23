@@ -326,6 +326,70 @@ public:
 };
 } // namespace
 
+namespace {
+/* The retry cap in force on fd, or -1 if this kernel (before Linux 6.15) does
+ * not have the option. */
+auto retry_cap_of(int fd) -> int
+{
+    int val = -1;
+    socklen_t len = sizeof(val);
+    return ::getsockopt(fd, IPPROTO_TCP, TCP_RTO_MAX_MS, &val, &len) == 0 ? val : -1;
+}
+
+/* Records the retry cap on each accepted socket before handing it on. */
+class retry_cap_listen : public flight_safety_system::transport::fss_listen {
+public:
+    std::atomic<int> accepted_cap{-1};
+    retry_cap_listen(uint16_t t_port, flight_safety_system::transport::fss_connect_cb t_cb)
+        : fss_listen(t_port, std::move(t_cb), defer_start_t{})
+    {
+        this->startListening(); /* deferred for the same reason as fd_visible_listen */
+    }
+    ~retry_cap_listen() override { this->disconnect(); }
+    retry_cap_listen(const retry_cap_listen &) = delete;
+    retry_cap_listen(retry_cap_listen &&) = delete;
+    auto operator=(const retry_cap_listen &) -> retry_cap_listen & = delete;
+    auto operator=(retry_cap_listen &&) -> retry_cap_listen & = delete;
+protected:
+    auto newConnection(int t_fd) -> std::shared_ptr<flight_safety_system::transport::fss_connection> override
+    {
+        this->accepted_cap = retry_cap_of(t_fd);
+        return fss_listen::newConnection(t_fd);
+    }
+};
+} // namespace
+
+TEST_CASE("TCP retries are capped at 1 s on both ends of a connection (docs/decisions/93)")
+{
+    int probe = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    REQUIRE(probe >= 0);
+    fss_test::scoped_fd guard(probe);
+    if (retry_cap_of(probe) == -1)
+    {
+        WARN("kernel has no TCP_RTO_MAX_MS (needs Linux 6.15); retry cap not checked");
+        return;
+    }
+    if (retry_cap_of(probe) == 1000)
+    {
+        WARN("net.ipv4.tcp_rto_max_ms is already 1000 here, so the checks below prove nothing");
+    }
+
+    client_handoff.reset();
+    const uint16_t listen_port = fss_test::pick_port();
+    REQUIRE(listen_port != 0);
+    retry_cap_listen listener(listen_port, client_handoff.callback());
+    auto conn = std::make_shared<fd_visible_connection>();
+    REQUIRE(conn->connectTo("127.0.0.1", listen_port));
+    REQUIRE(client_handoff.wait() != nullptr);
+
+    /* Pinned by literal on purpose, like the TCP_USER_TIMEOUT default. */
+    CHECK(retry_cap_of(conn->testGetFd()) == 1000);
+    CHECK(listener.accepted_cap == 1000);
+
+    conn->disconnect();
+    client_handoff.reset();
+}
+
 TEST_CASE("fss_listen: startListening requests dual-stack (IPV6_V6ONLY=0) (todo/42)")
 {
     /* Regression-pin that startListening() explicitly requests dual-stack,

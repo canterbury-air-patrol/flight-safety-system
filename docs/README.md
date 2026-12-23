@@ -51,6 +51,7 @@ several `todo/` items is filed under all of them (`34-45-47-…`).
 | [73 — the server verifies the database schema at startup](decisions/73-startup-schema-verification.md) | Database seam |
 | [76 — a position report records whether it is GPS-backed](decisions/76-gps-fix-recording.md) | Safety visibility |
 | [80 — a retired asset cannot fly](decisions/80-retired-asset-enforcement.md) | Server policy |
+| [93 — tolerating a lossy link: TCP retries wait at most 1 s](decisions/93-lossy-link-tolerance.md) | Transport |
 
 ## Comments and decisions: which carries what
 
