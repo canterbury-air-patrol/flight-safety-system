@@ -524,6 +524,11 @@ public:
     /* Stops accepting new setups and drains in-flight setup workers before
      * returning, so derived members the workers read stay alive until then. */
     void disconnect() override;
+    /* False when the socket could not be opened, bound or listened on: the
+     * constructor logs that and still returns an object, so an owner must
+     * check this or it will run without ever accepting anyone. Also false
+     * after disconnect(). */
+    auto isListening() -> bool { return this->getFd() >= 0; }
     auto getActiveSetupCount() -> size_t;
     auto getRejectedSetupCount() -> uint64_t;
 };

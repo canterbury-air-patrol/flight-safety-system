@@ -483,6 +483,14 @@ auto main(int argc, char *argv[]) -> int
     listen = std::make_shared<flight_safety_system::transport_ssl::fss_listen>(
         listen_port, connect_cb, ca_public_key, server_private_key, server_public_key, crl_file,
         tls_handshake_timeout_ms, max_concurrent_handshakes);
+    if (!listen->isListening())
+    {
+        /* Without a listener no aircraft can ever connect, yet the process
+         * would look healthy to its supervisor. Exit so it is restarted, as
+         * for the database checks above. */
+        FSS_LOG_ERROR("server", "Failed to listen on port " << listen_port << "; aborting");
+        return 1;
+    }
 
     /* Main-loop DB contract: the loop below must make NO synchronous DB
      * round-trips. Reads are handled exclusively by the command_poller
