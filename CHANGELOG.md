@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an fss-web change (`docs/decisions/102-pending-command-has-no-age-limit.md`).
 
 ### Added
+- Add `fss_client::getServerStats()`: address, port, learned, admitted and
+  dropped-send count for each server the client knows, so an application can report
+  sends lost to one server. They were visible only in the log (todo/83).
 - Add `feeder_message_rate_capacity` / `feeder_message_rate_refill` (default
   1000 / 200 per s): non-aircraft clients, which relay many aircraft over one
   connection, no longer share the per-aircraft telemetry limit. Messages lost to
@@ -64,6 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because another instance holds it. It used to log one line and keep running
   with no listener, which a supervisor saw as healthy. `fss_listen::isListening()`
   exposes the result to other users of the library.
+- Refuse a retired aircraft's certificate when it identifies as a non-aircraft
+  client. It was admitted, and its position reports were relayed to other
+  aircraft (todo/85).
+- Refresh the server list and SMM settings on their own thread. Every 15 s the
+  refresh held up command polling, for about 1 s with 50 aircraft, delaying a TERM
+  or DISARM issued in that window (todo/91).
+- A client that is stopped while a dial is in progress no longer hangs in teardown,
+  and removing an expired server can no longer deadlock when a receive callback
+  calls `attemptReconnect()` (todo/89).
 - The Docker entrypoint no longer prints the database password to the container
   log. **Rotate the password if container logs were kept or shipped elsewhere.**
 - Report the true connection status when it changes on two threads at once. Two
