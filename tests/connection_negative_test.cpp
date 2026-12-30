@@ -79,26 +79,16 @@ TEST_CASE("negative: binding the same port twice fails cleanly")
 {
     constexpr uint16_t port = 20509;
     auto first = std::make_shared<fss_listen>(port, handoff.callback());
-    REQUIRE(first != nullptr);
+    REQUIRE(first->isListening());
 
-    /* Second bind on the same port must not crash or abort the process;
-     * the library should surface the failure via the object state or a
-     * subsequent connectTo rejection. REUSEADDR means the exact
-     * semantics can differ by kernel — the key assertion is that the
-     * process survives and the second listener does not hijack
-     * traffic. */
-    bool survived = true;
-    try
-    {
-        auto second = std::make_shared<fss_listen>(port, handoff.callback());
-        (void)second;
-    }
-    catch (...)
-    {
-        /* Accept either a clean error return or an exception — both
-         * are "clean" from the caller's perspective. */
-    }
-    REQUIRE(survived);
+    /* The second bind must not crash, and must be visible to the owner: a
+     * server that cannot see it runs forever accepting nobody. */
+    auto second = std::make_shared<fss_listen>(port, handoff.callback());
+    CHECK_FALSE(second->isListening());
+    CHECK(first->isListening());
+
+    first->disconnect();
+    CHECK_FALSE(first->isListening());
 }
 
 TEST_CASE("negative: partial peer — header then close yields closed sentinel")
