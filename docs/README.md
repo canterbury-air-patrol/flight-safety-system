@@ -50,8 +50,12 @@ several `todo/` items is filed under all of them (`34-45-47-…`).
 | [71 — the v2 sequence check is server-side only](decisions/71-client-sequence-not-enforced.md) | Protocol |
 | [73 — the server verifies the database schema at startup](decisions/73-startup-schema-verification.md) | Database seam |
 | [76 — a position report records whether it is GPS-backed](decisions/76-gps-fix-recording.md) | Safety visibility |
+| [77 — duplicate-identity events are recorded for operators](decisions/77-duplicate-identity-events.md) | Safety visibility |
 | [80 — a retired asset cannot fly](decisions/80-retired-asset-enforcement.md) | Server policy |
+| [87 — an explicit admission signal for non-aircraft sessions](decisions/87-feeder-admission-signal.md) | Protocol |
 | [93 — tolerating a lossy link: TCP retries wait at most 1 s](decisions/93-lossy-link-tolerance.md) | Transport |
+| [97 — a separate rate limit for non-aircraft clients](decisions/97-feeder-rate-limit.md) | Server policy |
+| [102 — a pending command has no age limit](decisions/102-pending-command-has-no-age-limit.md) | Known limitation |
 
 ## Comments and decisions: which carries what
 

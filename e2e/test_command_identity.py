@@ -104,3 +104,24 @@ def test_timestamp_tie_selects_same_command_on_identify_and_reconnect(db_conn, f
         assert set(ids) == {expected_id}, (
             f"identify/reconnect delivered a superseded command before the poll refresh: {ids}"
         )
+
+
+@pytest.mark.requires_docker
+def test_old_command_is_delivered_with_its_original_timestamp(db_conn, fake_client):
+    """The newest command is delivered on connect however old it is, stamped with
+    when it was issued. This is a documented limitation, not a goal: see
+    docs/decisions/102-pending-command-has-no-age-limit.md."""
+    with db_conn.cursor() as cur:
+        cur.execute("INSERT INTO assets_asset (name) VALUES ('test1') RETURNING id")
+        asset_id = cur.fetchone()[0]
+        cur.execute(
+            "INSERT INTO assets_assetcommand (asset_id, command, timestamp) "
+            "VALUES (%s, 'RTL', NOW() - INTERVAL '30 days') "
+            "RETURNING id, (extract(epoch from timestamp) * 1000)::bigint",
+            (asset_id,),
+        )
+        command_id, issued_ms = cur.fetchone()
+
+    log = fake_client("test1")["log"]
+    assert _wait_for_id(log, command_id), log.read_text(errors="replace")
+    assert f"RCVD_CMD: RTL cmd_id={command_id} ts={issued_ms}\n" in log.read_text(errors="replace")

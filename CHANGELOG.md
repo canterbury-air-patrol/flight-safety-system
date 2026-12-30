@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Known limitations
+- An aircraft is sent its newest command each time it connects, however old it is,
+  so a TERM or DISARM that ended one flight is delivered again at the start of the
+  next. **After a TERM or DISARM, send another command, such as Continue, before
+  powering the aircraft off.** This is not new in this release; a proper fix needs
+  an fss-web change (`docs/decisions/102-pending-command-has-no-age-limit.md`).
+
 ### Added
 - Add `feeder_message_rate_capacity` / `feeder_message_rate_refill` (default
   1000 / 200 per s): non-aircraft clients, which relay many aircraft over one

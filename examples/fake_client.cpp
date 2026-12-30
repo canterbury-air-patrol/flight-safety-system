@@ -77,7 +77,7 @@ public:
          * 0 = unreported (capability not negotiated). e2e asserts it matches
          * the inserted row and that an identical-payload retry gets a new id. */
         std::cout << "RCVD_CMD: " << commandName(msg->getCommand()) << " cmd_id=" << msg->getServerCommandId()
-                  << std::endl;
+                  << " ts=" << msg->getTimeStamp() << std::endl;
         /* When the server negotiated command-ack, reply on the originating
          * connection with the two-phase ack (received, then actioned) so the
          * server's routing+storage path is exercised end to end. A real FMU

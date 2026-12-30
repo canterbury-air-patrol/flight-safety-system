@@ -44,6 +44,8 @@ The tables belong to that project, and its migrations must be applied first. Thi
 
 Retiring an asset in the web frontend takes it out of service here too: it can no longer identify, and a session that is already connected is disconnected within about a second. Clearing the retirement puts it back, under the same asset id and with its history intact — no server restart needed. See [docs/decisions/80](docs/decisions/80-retired-asset-enforcement.md).
 
+An aircraft is sent its newest command each time it connects, however old that command is. **After a TERM or DISARM, send the aircraft another command, such as Continue, before powering it off**, or it will receive the TERM or DISARM again when it is next powered on. See [docs/decisions/102](docs/decisions/102-pending-command-has-no-age-limit.md).
+
 Create a [server.json](examples/server.json) file with the correct port and database settings.
 
 Then start the server:
