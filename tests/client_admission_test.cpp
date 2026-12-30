@@ -200,12 +200,22 @@ public:
 
     bool dial_succeeds{true};
 protected:
+    /* Only the first dial speaks. Losing an admitted server is followed by an
+     * immediate redial on the worker, which would otherwise race the case's
+     * remaining assertions and deliver a command to a client whose derived part
+     * is already destroyed. */
     auto reconnect_to() -> bool override
     {
         this->setConnection(std::make_shared<SilentConnection>());
-        this->processMessage(make_command());
+        if (this->first_dial)
+        {
+            this->first_dial = false;
+            this->processMessage(make_command());
+        }
         return this->dial_succeeds;
     }
+private:
+    bool first_dial{true}; // worker thread only
 };
 
 auto make_connected_server_for(fss::client_ssl::fss_client *client, uint16_t port) -> std::shared_ptr<AdmissionServer>
