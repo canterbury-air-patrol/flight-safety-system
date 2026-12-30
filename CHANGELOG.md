@@ -25,6 +25,11 @@ application that calls it every 10 s can take up to 35 s to notice.
 Older kernels work as before and log one warning.
 
 ### Known limitations
+- Every 15 s the server reads each connected aircraft's SMM settings, and a command
+  issued during that refresh, TERM and DISARM included, can be delayed by several
+  database round trips. The refresh now has its own thread but still shares the
+  read connection with command polling, so the delay grows with the number of
+  aircraft and the database latency (todo/91).
 - An aircraft is sent its newest command each time it connects, however old it is,
   so a TERM or DISARM that ended one flight is delivered again at the start of the
   next. **After a TERM or DISARM, send another command, such as Continue, before
@@ -87,9 +92,6 @@ Older kernels work as before and log one warning.
 - Refuse a retired aircraft's certificate when it identifies as a non-aircraft
   client. It was admitted, and its position reports were relayed to other
   aircraft (todo/85).
-- Refresh the server list and SMM settings on their own thread. Every 15 s the
-  refresh held up command polling, for about 1 s with 50 aircraft, delaying a TERM
-  or DISARM issued in that window (todo/91).
 - A client that is stopped while a dial is in progress no longer hangs in teardown,
   and removing an expired server can no longer deadlock when a receive callback
   calls `attemptReconnect()` (todo/89).
