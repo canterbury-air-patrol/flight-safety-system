@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because another instance holds it. It used to log one line and keep running
   with no listener, which a supervisor saw as healthy. `fss_listen::isListening()`
   exposes the result to other users of the library.
+- The Docker entrypoint no longer prints the database password to the container
+  log. **Rotate the password if container logs were kept or shipped elsewhere.**
 - Report the true connection status when it changes on two threads at once. Two
   servers closing together could leave the application told that one was still
   connected, so an aircraft would not start its comms-loss RTL.
