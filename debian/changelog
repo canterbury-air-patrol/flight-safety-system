@@ -21,8 +21,10 @@ flight-safety-system (1.4.0) stable; urgency=medium
     growing delay, up to about 10 s.
   * The server exits with an error when it cannot listen on its port,
     instead of running with no listener.
-  * Command polling no longer stalls behind the 15 s configuration refresh,
-    a stalled telemetry write, or a session stuck in teardown.
+  * Command polling no longer stalls behind a stalled telemetry write, nor
+    command dispatch behind a session stuck in teardown.
+  * Known limitation: commands issued during the 15 s configuration refresh
+    can be delayed by several database round trips.
   * A retired aircraft's certificate is refused when it identifies as a
     non-aircraft client.
   * Non-aircraft clients have their own, larger rate limit and are told when
