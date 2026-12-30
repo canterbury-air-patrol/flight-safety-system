@@ -1,6 +1,6 @@
 # 93 — Tolerating a lossy link: TCP retries wait at most 1 s
 
-**Decided** 2026-12-23. `tcp_retry_cap_ms` in `src/transport.hpp`, applied to
+**Decided** 2026-12-23. Shipped in 1.4.0. `tcp_retry_cap_ms` in `src/transport.hpp`, applied to
 every client and server connection by `set_tcp_keepalive()`.
 
 ## Context

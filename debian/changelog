@@ -1,3 +1,40 @@
+flight-safety-system (1.4.0) stable; urgency=medium
+
+  * SONAME bump: all four libraries move .so.4 -> .so.5. Consumers must be
+    rebuilt; a same-soname mix of an old library and the new headers
+    corrupts object layout at runtime rather than failing to link.
+  * Deployments now require fss-web's assets migration 0017 or later. Apply
+    it before upgrading: the server refuses to start without it.
+  * Known limitation, not new: an aircraft is sent its newest command each
+    time it connects, however old. After a TERM or DISARM, send another
+    command, such as Continue, before powering the aircraft off, or it
+    receives the TERM or DISARM again at its next power-on.
+  * The wait between TCP retries is capped at 1 s, so a lossy link recovers
+    sooner. Needs Linux 6.15 or later on both ends; older kernels keep their
+    own backoff.
+  * The server's 1 Hz heartbeat no longer pauses while a reply is
+    outstanding.
+  * The client library reports comms loss after 25 s of silence instead of
+    30 s. The check runs in attemptReconnect(), which applications should
+    call every second.
+  * A server that drops the client before admitting it is redialled with a
+    growing delay, up to about 10 s.
+  * The server exits with an error when it cannot listen on its port,
+    instead of running with no listener.
+  * Command polling no longer stalls behind the 15 s configuration refresh,
+    a stalled telemetry write, or a session stuck in teardown.
+  * A retired aircraft's certificate is refused when it identifies as a
+    non-aircraft client.
+  * Non-aircraft clients have their own, larger rate limit and are told when
+    the server has admitted them.
+  * Pending position relays keep the latest report for each aircraft, so a
+    busy aircraft no longer pushes out a quiet one's.
+  * Duplicate-identity rejections and evictions are recorded for operators.
+  * Several client library fixes for reconnects that were lost, repeated or
+    hung during teardown.
+
+ -- Scott Parlane <sjp@canterburyairpatrol.org>  Thu, 31 Dec 2026 10:00:00 +1300
+
 flight-safety-system (1.3.0) stable; urgency=medium
 
   * SONAME bump: all four libraries move .so.3 -> .so.4. Consumers must be

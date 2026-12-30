@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+**Consumers must rebuild.** All four library sonames bump `.so.4` → `.so.5`
+(`-version-info 5:0:0`). A same-soname mix of an old library and the new headers
+corrupts object layout at runtime rather than failing to link.
+
+**Deployments require `fss-web`'s `assets` migration 0017 or later.** Apply it
+before upgrading the server, which refuses to start without it and names what is
+missing.
+
+**Client applications should call `attemptReconnect()` every second.** Comms loss
+is now reported after 25 s of silence, and the check runs inside that call. An
+application that calls it every 10 s can take up to 35 s to notice.
+
+**The faster recovery on lossy links needs Linux 6.15 or later on both ends.**
+Older kernels work as before and log one warning.
+
 ### Known limitations
 - An aircraft is sent its newest command each time it connects, however old it is,
   so a TERM or DISARM that ended one flight is delivered again at the start of the
@@ -1111,6 +1128,7 @@ not a fleet-wide disconnection some minutes later.
 
 ## [0.12.3] - 2025-11-07
 
+[1.4.0]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.3.0...1.4.0
 [1.3.0]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.2.1...1.3.0
 [1.2.1]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.1.1...1.2.0
