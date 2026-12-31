@@ -428,12 +428,12 @@ TEST_CASE("client: connected status is reported before a command that arrives du
 
     dial_and_wait(*client, *server);
     /* Not yet harvested into the live list: the command callback has already run. */
-    REQUIRE(client->events() == std::vector<std::string>{"connected-1", "command"});
+    REQUIRE((client->events() == std::vector<std::string>{"connected-1", "command"}));
 
     /* Harvesting changes no count, so it must not repeat the notification. */
     client->attemptReconnect();
     REQUIRE(server->connected());
-    REQUIRE(client->events() == std::vector<std::string>{"connected-1", "command"});
+    REQUIRE((client->events() == std::vector<std::string>{"connected-1", "command"}));
 }
 
 TEST_CASE("client: a second server admitted mid-dial reports the right count first (todo/86)")
@@ -448,7 +448,7 @@ TEST_CASE("client: a second server admitted mid-dial reports the right count fir
     client->add(joining);
     dial_and_wait(*client, *joining);
 
-    REQUIRE(client->events() == std::vector<std::string>{"connected-1", "connected-2+", "command"});
+    REQUIRE((client->events() == std::vector<std::string>{"connected-1", "connected-2+", "command"}));
 }
 
 TEST_CASE("client: an admission whose dial then fails is withdrawn, not left counted (todo/86)")
@@ -460,7 +460,7 @@ TEST_CASE("client: an admission whose dial then fails is withdrawn, not left cou
 
     client->attemptReconnect();
     REQUIRE(fss_test::wait_for([&]() -> bool { return server->isAdmitted() && !server->isReconnectBusy(); }));
-    REQUIRE(client->events() == std::vector<std::string>{"connected-1", "command"});
+    REQUIRE((client->events() == std::vector<std::string>{"connected-1", "command"}));
 
     /* The dial ended without success and without a close message. */
     client->attemptReconnect();

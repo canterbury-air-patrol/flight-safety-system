@@ -638,7 +638,7 @@ TEST_CASE("db_write_queue: identity audit survives telemetry and command pressur
     q.enqueue(fss::server::identity_event_write{78, "event-two", 124, "incumbent_evicted", "{}", "{}"});
     cap->open_gate();
     q.stop();
-    REQUIRE(cap->snapshot() == std::vector<uint64_t>{1, 77});
+    REQUIRE((cap->snapshot() == std::vector<uint64_t>{1, 77}));
     REQUIRE(q.dropped_count() == 2);
     REQUIRE(q.command_dropped_count() == 1);
     REQUIRE(q.identity_lost_count() == 1);
