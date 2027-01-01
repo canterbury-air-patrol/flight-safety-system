@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sessions and refused new ones. Unknown consumption is now stored as -1.
   Out-of-range RTT and search-progress values are discarded, with a throttled log
   line, and an out-of-range ack timestamp is clamped, for the same reason.
+- A command ack that gives a supersede reason without a superseded outcome is
+  stored without the reason. fss-web's database rejects the combination, so the
+  ack was lost and counted towards the DB fail-safe.
 - Positions with a negative altitude are recorded. An aircraft slightly below its
   altitude datum, such as one reporting home-relative altitude, had every position
   record discarded.

@@ -76,7 +76,10 @@ CREATE TABLE assets_assetcommand (
     dispatch_id       BIGINT,
     ack_state         SMALLINT,
     ack_timestamp     BIGINT,
-    ack_superseded_by SMALLINT
+    ack_superseded_by SMALLINT,
+    -- fss-web migration 0009.
+    CONSTRAINT ack_superseded_by_requires_superseded_state
+        CHECK (ack_superseded_by IS NULL OR ack_superseded_by = 0 OR ack_state = 2)
 );
 
 CREATE TABLE config_smmconfig (

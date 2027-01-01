@@ -299,6 +299,13 @@ void flight_safety_system::server::db_connection::recordCommandAck(uint64_t comm
      * rather than discard: the outcome is audit state. */
     constexpr auto max_timestamp = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
     ack_timestamp = std::min(ack_timestamp, max_timestamp);
+    /* A reason only means something for a superseded command, and fss-web's
+     * check constraint rejects it on any other outcome. Drop it rather than
+     * lose the ack to a failed write. */
+    if (ack_state != static_cast<uint8_t>(transport::command_ack_superseded))
+    {
+        ack_reason = static_cast<uint8_t>(transport::supersede_none);
+    }
     std::scoped_lock guard(this->write_lock);
     if (db_command_record_ack(write_conn_name, command_dbid, static_cast<int>(ack_state), ack_timestamp,
                               static_cast<int>(ack_reason)) == 0)
