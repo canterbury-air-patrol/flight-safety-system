@@ -10,6 +10,7 @@ extern "C" {
 #include <algorithm>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -204,6 +205,21 @@ constexpr auto fits_db_integer(uint64_t value) -> bool
 {
     return value <= static_cast<uint64_t>(std::numeric_limits<int>::max());
 }
+
+/* The wire altitude is an unsigned word, but an aircraft below its datum (sea
+ * level, or home when the autopilot reports home-relative altitude) sends a
+ * negative number of feet, which arrives as its two's complement. Senders hold
+ * altitude in an int16_t, so only that range is read as negative; any other
+ * value above INT_MAX is garbage, and yields nullopt. */
+auto decode_altitude(uint32_t altitude) -> std::optional<int>
+{
+    const auto as_signed = static_cast<int32_t>(altitude);
+    if (as_signed < std::numeric_limits<int16_t>::min())
+    {
+        return std::nullopt;
+    }
+    return as_signed;
+}
 } // namespace
 
 void flight_safety_system::server::db_connection::recordRtt(uint64_t asset_id, uint64_t rtt_ms)
@@ -295,17 +311,20 @@ auto flight_safety_system::server::db_connection::probeWrite() -> bool
     return result == DB_PROBE_OK;
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 void flight_safety_system::server::db_connection::recordPosition(uint64_t asset_id, double latitude, double longitude,
                                                                  uint32_t altitude, bool gps_fix_valid)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    std::scoped_lock guard(this->write_lock);
-    if (!fits_db_integer(altitude))
+    const auto signed_altitude = decode_altitude(altitude);
+    if (!signed_altitude.has_value())
     {
-        FSS_LOG_ERROR("db", "Altitude " << altitude << " exceeds int range; discarding position record for asset "
-                                        << asset_id);
+        FSS_LOG_ERROR("db",
+                      "Altitude " << altitude << " is out of range; discarding position record for asset " << asset_id);
         return;
     }
-    if (db_position_create_entry(write_conn_name, asset_id, latitude, longitude, static_cast<int>(altitude),
+    std::scoped_lock guard(this->write_lock);
+    if (db_position_create_entry(write_conn_name, asset_id, latitude, longitude, *signed_altitude,
                                  gps_fix_valid ? 1 : 0) == 0)
     {
         throw database_error("position write failed for asset " + std::to_string(asset_id));

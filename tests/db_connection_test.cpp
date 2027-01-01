@@ -322,14 +322,6 @@ TEST_CASE("db_connection: recordPosition without a GPS fix inserts a row")
     dbc->recordPosition(asset_id, nan, nan, uint32_t{100}, false);
 }
 
-TEST_CASE("db_connection: recordPosition with overflow altitude is discarded")
-{
-    LIVE_DB_OR_SKIP(dbc);
-    auto asset_id = get_test_asset_id(*dbc);
-    constexpr auto huge_alt = static_cast<uint32_t>(std::numeric_limits<int>::max()) + uint32_t{1};
-    dbc->recordPosition(asset_id, -43.5, 172.6, huge_alt, true);
-}
-
 TEST_CASE("db_connection: write methods throw database_error when the write connection is down (todo/34)")
 {
     /* Before todo/34's fix, db_position_create_entry et al. (server-db.pgc)
@@ -680,8 +672,8 @@ TEST_CASE("db_connection: recordStatus stores unknown battery use as -1, not as 
     LIVE_DB_OR_SKIP(dbc);
     auto asset_id = get_test_asset_id(*dbc);
     constexpr auto int_max = static_cast<uint32_t>(std::numeric_limits<int>::max());
-    const std::string newest =
-        "SELECT bat_percent || ':' || bat_used_mah FROM assets_assetstatus ORDER BY id DESC LIMIT 1";
+    const std::string newest = "SELECT bat_percent || ':' || bat_used_mah FROM assets_assetstatus WHERE asset_id = " +
+                               std::to_string(asset_id) + " ORDER BY id DESC LIMIT 1";
 
     dbc->recordStatus(asset_id, uint8_t{81}, std::numeric_limits<uint32_t>::max(), 12.4);
     REQUIRE(psql_query(newest) == "81:-1");
@@ -689,6 +681,33 @@ TEST_CASE("db_connection: recordStatus stores unknown battery use as -1, not as 
     REQUIRE(psql_query(newest) == "82:-1");
     dbc->recordStatus(asset_id, uint8_t{83}, int_max, 12.4);
     REQUIRE(psql_query(newest) == "83:2147483647");
+}
+
+TEST_CASE("db_connection: recordPosition stores a negative altitude")
+{
+    /* An aircraft below its altitude datum, e.g. one reporting home-relative
+     * altitude, sends negative feet through the unsigned wire field. */
+    LIVE_DB_OR_SKIP(dbc);
+    auto asset_id = get_test_asset_id(*dbc);
+    const std::string newest =
+        "SELECT altitude FROM assets_assetposition WHERE asset_id = " + std::to_string(asset_id) +
+        " ORDER BY id DESC LIMIT 1";
+
+    dbc->recordPosition(asset_id, -43.5, 172.6, static_cast<uint32_t>(-1), true);
+    REQUIRE(psql_query(newest) == "-1");
+    dbc->recordPosition(asset_id, -43.5, 172.6, static_cast<uint32_t>(-32768), true);
+    REQUIRE(psql_query(newest) == "-32768");
+}
+
+TEST_CASE("db_connection: recordPosition discards an altitude that is neither valid nor a negative one")
+{
+    LIVE_DB_OR_SKIP(dbc);
+    auto asset_id = get_test_asset_id(*dbc);
+    const auto rows = psql_query("SELECT COUNT(*) FROM assets_assetposition");
+    dbc->recordPosition(asset_id, -43.5, 172.6, static_cast<uint32_t>(-32769), true);
+    dbc->recordPosition(asset_id, -43.5, 172.6, uint32_t{4'000'000'000}, true);
+    dbc->recordPosition(asset_id, -43.5, 172.6, static_cast<uint32_t>(std::numeric_limits<int>::min()), true);
+    REQUIRE(psql_query("SELECT COUNT(*) FROM assets_assetposition") == rows);
 }
 
 TEST_CASE("db_connection: out-of-range rtt and search progress are discarded, not write failures")
