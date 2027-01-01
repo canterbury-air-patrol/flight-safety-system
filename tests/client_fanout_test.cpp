@@ -1161,6 +1161,40 @@ TEST_CASE("client: stop during a successful queued dial finishes teardown (todo/
     REQUIRE(server->getConnection() == nullptr);
 }
 
+TEST_CASE("client: disconnect stops a server that is still being dialled")
+{
+    /* A subclass calls disconnect() in its destructor to stop the library's
+     * threads while its own members still exist. A dial left running would
+     * complete, start a receive thread and call handlers on a destroyed
+     * object. */
+    auto client = std::make_shared<FanoutClient>();
+    auto server = std::make_shared<HeldWorkerServer>(HeldWorkerServer::hold_point::dial, client.get(), "stop.example",
+                                                     uint16_t{20234});
+    client->add(server);
+    client->attemptReconnect();
+    REQUIRE(server->waitReached());
+    auto marker = server->getMarker();
+    REQUIRE(marker != nullptr);
+
+    auto teardown = std::async(std::launch::async, [&]() { client->disconnect(); });
+    const bool stopped = marker->waitShutdown();
+    /* Still joining the dial: disconnect() must not return ahead of it. */
+    const bool waited = teardown.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout;
+    server->release(); /* before any REQUIRE, or a failure would hang teardown */
+    REQUIRE(stopped);
+    REQUIRE(waited);
+
+    REQUIRE(teardown.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    teardown.get();
+    REQUIRE_FALSE(server->takeReconnectSucceeded());
+    REQUIRE(marker->count() == 0);
+    REQUIRE(server->getConnection() == nullptr);
+
+    /* The stop is terminal: later maintenance does not dial again. */
+    client->attemptReconnect();
+    REQUIRE(server->dialCount() == 1);
+}
+
 TEST_CASE("client: stop during the handshake does not publish success (todo/89)")
 {
     auto client = std::make_shared<FanoutClient>();

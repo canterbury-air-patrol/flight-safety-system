@@ -181,6 +181,14 @@ public:
      * client should call it every second. The dial backoff is separate, so
      * frequent calls do not mean frequent dials. */
     virtual void attemptReconnect();
+    /* Stop every server, including any being dialled, and join its threads: no
+     * handler runs after this returns. It is final, so attemptReconnect() does
+     * not bring the servers back. A subclass whose handlers use its own members
+     * must call this in its destructor, because ~fss_client() runs after those
+     * members are gone. Waits for a dial in progress, up to about 10 s each.
+     * It does not wait for, and must not overlap, a call to attemptReconnect()
+     * or connectTo(): if another thread makes those calls, stop and join that
+     * thread first. Do not call it from a handler. */
     virtual void disconnect();
     /* Fan a message out to every currently connected server. NON-BLOCKING
      * (docs/decisions/66-67-client-outbound-fanout.md): the frame is packed

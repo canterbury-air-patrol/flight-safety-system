@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -49,6 +50,7 @@ public:
     auto operator=(const ListClient &) -> ListClient & = delete;
     auto operator=(ListClient &&) -> ListClient & = delete;
     ~ListClient() override = default;
+    void add(const std::shared_ptr<fss::client_ssl::fss_server> &server) { this->addServer(server); }
     void setExpiry(uint64_t ms) { this->setLearnedServerExpiryMs(ms); }
     void setCap(size_t n) { this->setMaxLearnedServers(n); }
 };
@@ -271,7 +273,6 @@ public:
     auto operator=(ReentrantListClient &&) -> ReentrantListClient & = delete;
     ~ReentrantListClient() override = default;
     int hook_calls{0};
-    void add(const std::shared_ptr<fss::client_ssl::fss_server> &server) { this->addServer(server); }
 protected:
     void connectionStatusChange(fss::client_ssl::connection_status) override
     {
@@ -311,4 +312,65 @@ TEST_CASE("client: expired-server teardown is not run from inside a receive call
     /* The next pass on an ordinary thread performs the deferred teardown. */
     client->attemptReconnect();
     REQUIRE(doomed->disconnects == 1);
+}
+
+TEST_CASE("client: disconnect also stops a server whose expiry is still pending")
+{
+    /* Expired servers keep their threads until the next attemptReconnect(),
+     * which never comes if the client is shutting down. */
+    auto client = std::make_shared<ListClient>();
+    auto clock = std::make_shared<FakeClock>();
+    client->setClock(clock);
+    client->setExpiry(expiry_window_ms);
+
+    auto doomed =
+        std::make_shared<DisconnectCountingServer>(client.get(), "doomed.example", uint16_t{20242}, "", "", "");
+    doomed->setLearned(true);
+    doomed->setLastSeenMs(0);
+    client->add(doomed);
+    clock->advance(expiry_window_ms + 1000);
+    client->updateServers(make_list({}));
+    REQUIRE(doomed->disconnects == 0);
+
+    client->disconnect();
+    REQUIRE(doomed->disconnects == 1);
+}
+
+namespace {
+/* Adds another server while it is being stopped, as a server list arriving on
+ * its receive thread at that moment would. */
+class LearnsDuringDisconnectServer : public DisconnectCountingServer {
+public:
+    using DisconnectCountingServer::DisconnectCountingServer;
+    LearnsDuringDisconnectServer(const LearnsDuringDisconnectServer &) = delete;
+    LearnsDuringDisconnectServer(LearnsDuringDisconnectServer &&) = delete;
+    auto operator=(const LearnsDuringDisconnectServer &) -> LearnsDuringDisconnectServer & = delete;
+    auto operator=(LearnsDuringDisconnectServer &&) -> LearnsDuringDisconnectServer & = delete;
+    ~LearnsDuringDisconnectServer() override = default;
+    std::function<void()> on_disconnect{};
+    void disconnect() override
+    {
+        if (this->on_disconnect)
+        {
+            this->on_disconnect();
+        }
+        DisconnectCountingServer::disconnect();
+    }
+};
+} // namespace
+
+TEST_CASE("client: disconnect also stops a server learned while it is running")
+{
+    auto client = std::make_shared<ListClient>();
+    auto first =
+        std::make_shared<LearnsDuringDisconnectServer>(client.get(), "first.example", uint16_t{20243}, "", "", "");
+    auto late = std::make_shared<DisconnectCountingServer>(client.get(), "late.example", uint16_t{20244}, "", "", "");
+    client->add(first);
+    first->on_disconnect = [&]() { client->add(late); };
+
+    client->disconnect();
+    first->on_disconnect = nullptr;
+    REQUIRE(first->disconnects == 1);
+    /* Stopped for good, so a later attemptReconnect() cannot dial it. */
+    REQUIRE(late->disconnects == 1);
 }
