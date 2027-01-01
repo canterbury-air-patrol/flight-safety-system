@@ -20,6 +20,7 @@
 #include <string_view>
 
 #include "fss-server.hpp"
+#include "test_helpers.hpp"
 
 extern "C" {
 #include "server-db.h"
@@ -277,6 +278,47 @@ TEST_CASE("db_connection: getRetiredAssets returns nullopt when the read connect
     auto asset_id = get_test_asset_id(*dbc);
     db_disconnect(flight_safety_system::server::db_connection::read_conn_name);
     REQUIRE_FALSE(dbc->getRetiredAssets({asset_id}).has_value());
+}
+
+TEST_CASE("db_connection: repeated discards are logged once, then every hundredth, per asset and kind")
+{
+    /* A client repeats a bad value in every report, so an unthrottled line per
+     * record would flood the log. No database is needed: these records are
+     * discarded before the connection is used. */
+    flight_safety_system::server::db_connection dbc(
+        "db.invalid", 5432, "user", flight_safety_system::secure_string(std::string_view{"pass"}), "db");
+    constexpr auto too_big = std::numeric_limits<uint64_t>::max();
+    /* Ids no other test uses, so that only this test's lines are counted. */
+    constexpr uint64_t flooding_asset = 990001;
+    constexpr uint64_t other_asset = 990002;
+    constexpr uint32_t bad_altitude = 4'000'000'000;
+
+    std::string output;
+    {
+        fss_test::capture_cerr log;
+        for (int i = 0; i < 250; i++)
+        {
+            dbc.recordSearchStatus(flooding_asset, too_big, 1, 2);
+            dbc.recordRtt(flooding_asset, too_big);
+            dbc.recordPosition(flooding_asset, -43.5, 172.6, bad_altitude, true);
+        }
+        dbc.recordSearchStatus(other_asset, too_big, 1, 2);
+        output = log.str();
+    }
+
+    const auto count = [&output](const std::string &needle) -> int {
+        int found = 0;
+        for (auto at = output.find(needle); at != std::string::npos; at = output.find(needle, at + 1))
+        {
+            found++;
+        }
+        return found;
+    };
+    REQUIRE(count("for asset 990001 (total=1)") == 3);
+    REQUIRE(count("for asset 990001 (total=100)") == 3);
+    REQUIRE(count("for asset 990001 (total=200)") == 3);
+    REQUIRE(count("for asset 990001 (") == 9); /* and nothing in between */
+    REQUIRE(count("for asset 990002 (total=1)") == 1);
 }
 
 TEST_CASE("db_connection: recordRtt writes a row without error")
