@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- An aircraft whose battery monitor does not measure consumption no longer takes
+  every client offline. It reports -1 mAh, which the server read as 4294967295 and
+  could not store; the failed writes tripped the DB fail-safe, which severed all
+  sessions and refused new ones. Unknown consumption is now stored as -1.
+  Out-of-range RTT and search-progress values are discarded with a log line, and
+  an out-of-range ack timestamp is clamped, for the same reason.
+
 ## [1.4.0] - 2026-12-31
 
 **Consumers must rebuild.** All four library sonames bump `.so.4` → `.so.5`

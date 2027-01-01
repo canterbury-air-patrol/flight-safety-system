@@ -189,13 +189,13 @@ int db_rtt_create_entry(const char *conn_arg, unsigned long long asset_id_arg, u
     return 1;
 }
 
-int db_status_create_entry(const char *conn_arg, unsigned long long asset_id_arg, unsigned short bat_percent, unsigned int bat_mah_used, double bat_voltage)
+int db_status_create_entry(const char *conn_arg, unsigned long long asset_id_arg, unsigned short bat_percent, int bat_mah_used, double bat_voltage)
 {
     EXEC SQL BEGIN DECLARE SECTION;
     const char *conn = conn_arg;
     unsigned long long asset_id = asset_id_arg;
     unsigned short bp = bat_percent;
-    unsigned long bu = bat_mah_used;
+    int bu = bat_mah_used;
     double voltage = bat_voltage;
     EXEC SQL END DECLARE SECTION;
 

@@ -671,6 +671,58 @@ auto get_command_column(uint64_t command_id, const std::string &column) -> std::
 
 } // namespace
 
+TEST_CASE("db_connection: recordStatus stores unknown battery use as -1, not as a write failure")
+{
+    /* MAVLink reports "consumption not measured" as -1, which reaches the
+     * server as 0xFFFFFFFF. That overflowed the INTEGER column, and the failed
+     * INSERTs tripped the fail-safe and severed the whole fleet. The rest of
+     * the report is still good and must be stored. */
+    LIVE_DB_OR_SKIP(dbc);
+    auto asset_id = get_test_asset_id(*dbc);
+    constexpr auto int_max = static_cast<uint32_t>(std::numeric_limits<int>::max());
+    const std::string newest =
+        "SELECT bat_percent || ':' || bat_used_mah FROM assets_assetstatus ORDER BY id DESC LIMIT 1";
+
+    dbc->recordStatus(asset_id, uint8_t{81}, std::numeric_limits<uint32_t>::max(), 12.4);
+    REQUIRE(psql_query(newest) == "81:-1");
+    dbc->recordStatus(asset_id, uint8_t{82}, int_max + 1U, 12.4);
+    REQUIRE(psql_query(newest) == "82:-1");
+    dbc->recordStatus(asset_id, uint8_t{83}, int_max, 12.4);
+    REQUIRE(psql_query(newest) == "83:2147483647");
+}
+
+TEST_CASE("db_connection: out-of-range rtt and search progress are discarded, not write failures")
+{
+    /* These arrive from, or are derived from, client-supplied 64-bit values. A
+     * value the column cannot hold says nothing about the database's health, so
+     * it must not count towards the fail-safe. */
+    LIVE_DB_OR_SKIP(dbc);
+    auto asset_id = get_test_asset_id(*dbc);
+    constexpr auto too_big = static_cast<uint64_t>(std::numeric_limits<int>::max()) + 1U;
+
+    const auto rtt_rows = psql_query("SELECT COUNT(*) FROM assets_assetrtt");
+    dbc->recordRtt(asset_id, too_big);
+    dbc->recordRtt(asset_id, std::numeric_limits<uint64_t>::max());
+    REQUIRE(psql_query("SELECT COUNT(*) FROM assets_assetrtt") == rtt_rows);
+
+    const auto search_rows = psql_query("SELECT COUNT(*) FROM assets_assetsearchprogress");
+    dbc->recordSearchStatus(asset_id, too_big, 1, 2);
+    dbc->recordSearchStatus(asset_id, 1, too_big, 2);
+    dbc->recordSearchStatus(asset_id, 1, 2, too_big);
+    REQUIRE(psql_query("SELECT COUNT(*) FROM assets_assetsearchprogress") == search_rows);
+}
+
+TEST_CASE("db_connection: recordCommandAck stores the outcome despite an out-of-range timestamp")
+{
+    /* The timestamp is client-supplied; the outcome is audit state and must not
+     * be lost to it, nor count as a database failure. */
+    LIVE_DB_OR_SKIP(dbc);
+    auto command_id = insert_test_command(get_test_asset_id(*dbc));
+    dbc->recordCommandAck(command_id, uint8_t{1}, std::numeric_limits<uint64_t>::max(), uint8_t{0});
+    REQUIRE(get_command_column(command_id, "ack_state") == "1");
+    REQUIRE(get_command_column(command_id, "ack_timestamp") == "9223372036854775807");
+}
+
 TEST_CASE("db_connection: probeWrite proves the write path without storing anything (todo/78)")
 {
     /* The fail-safe's recovery evidence. Two properties, and the second is the
