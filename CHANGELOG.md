@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A command ack that gives a supersede reason without a superseded outcome is
   stored without the reason. fss-web's database rejects the combination, so the
   ack was lost and counted towards the DB fail-safe.
+- `fss_client::disconnect()` now also stops servers that are being dialled or are
+  waiting to reconnect. A dial that completed during shutdown could call an
+  application's handlers after they were destroyed, crashing it. It can now wait
+  up to about 10 s for each dial in progress, as the destructor already did.
 - Positions with a negative altitude are recorded. An aircraft slightly below its
   altitude datum, such as one reporting home-relative altitude, had every position
   record discarded.

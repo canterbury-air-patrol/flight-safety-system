@@ -207,9 +207,13 @@ arriving from a worker in that window is undefined behaviour whichever vtable it
 lands in. There is no join the base class can perform early enough, because the
 base class does not get control until the derived destructor has finished.
 
-The window is reachable in an ordinary shutdown, not just in principle: a server
-sitting in `reconnect_servers` is not covered by `fss_client::disconnect()`, so
-its worker is joined only by the destructor.
+The window is reachable in an ordinary shutdown, not just in principle: a
+subclass that does not call `disconnect()` in its own destructor has its workers
+joined only by the base one. Until after 1.4.0 calling it was not enough either:
+`fss_client::disconnect()` skipped servers in `reconnect_servers` and
+`expired_servers`. A dial in progress then completed during destruction and its
+recv thread called handlers on a destroyed cap-fmu object. `disconnect()` now
+stops all three lists.
 
 So `fss_server` keeps its own snapshot of those three values, refreshed on the
 application's thread — at construction, and at every `queueReconnect()`, which
@@ -223,7 +227,8 @@ a lock the worker also takes across arbitrary user code would be its own hazard.
 The same shape still exists on the recv thread, which calls
 `handleCommandFrom()`/`handlePositionReport()`/`handleSMMSettings()` on the
 client — but that predates this work and those calls are the client's own API
-surface rather than incidental configuration reads. It is not addressed here.
+surface rather than incidental configuration reads. The library cannot fix that
+one: a subclass must call `disconnect()` in its destructor.
 
 ## Why expiry is time-based, and driven from `attemptReconnect()`
 

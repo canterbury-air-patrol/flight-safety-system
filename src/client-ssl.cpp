@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -111,18 +112,41 @@ flight_safety_system::client_ssl::fss_client::~fss_client()
 
 void flight_safety_system::client_ssl::fss_client::disconnect()
 {
-    /* Snapshot the list under the lock so that concurrent serverRequiresReconnect
-     * calls cannot mutate servers while we iterate.  Disconnect outside the
+    /* Snapshot the lists under the lock so that concurrent serverRequiresReconnect
+     * calls cannot mutate them while we iterate.  Disconnect outside the
      * lock: server->disconnect() joins the recv thread, which can call
-     * serverRequiresReconnect (which tries to acquire servers_lock). */
-    std::list<std::shared_ptr<fss_server>> snapshot;
+     * serverRequiresReconnect (which tries to acquire servers_lock).
+     *
+     * All three lists, as in the destructor: a server waiting to reconnect may
+     * be mid-dial, and a dial that succeeds starts a recv thread that calls the
+     * application's handlers. An expired one may still have both threads.
+     *
+     * Repeat until a pass finds nothing new: a recv thread that is still running
+     * can learn a server from a server list after the snapshot. Once every recv
+     * thread is joined, nothing but the caller can add one. */
+    std::list<std::shared_ptr<fss_server>> stopped;
+    for (;;)
     {
-        std::scoped_lock lock(this->servers_lock);
-        snapshot = this->servers;
-    }
-    for (const auto &server : snapshot)
-    {
-        server->disconnect();
+        std::list<std::shared_ptr<fss_server>> snapshot;
+        {
+            std::scoped_lock lock(this->servers_lock);
+            for (const auto *list : {&this->servers, &this->reconnect_servers, &this->expired_servers})
+            {
+                std::copy_if(list->begin(), list->end(), std::back_inserter(snapshot),
+                             [&stopped](const auto &server) -> bool {
+                                 return std::find(stopped.begin(), stopped.end(), server) == stopped.end();
+                             });
+            }
+        }
+        if (snapshot.empty())
+        {
+            return;
+        }
+        for (const auto &server : snapshot)
+        {
+            server->disconnect();
+        }
+        stopped.splice(stopped.end(), snapshot);
     }
 }
 
