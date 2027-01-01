@@ -1,3 +1,19 @@
+flight-safety-system (1.4.1) stable; urgency=high
+
+  * An aircraft whose battery monitor does not measure consumption no longer
+    takes every client offline. Its status could not be stored, and the
+    failed writes tripped the DB fail-safe. Upgrade every server before
+    flying aircraft on cap-fmu 1.0.0 or later.
+  * Other out-of-range client values, and a command ack with a supersede
+    reason that does not match its outcome, can no longer trip the DB
+    fail-safe either.
+  * Positions with a negative altitude are recorded instead of discarded.
+  * Client library: disconnect() also stops servers that are being dialled,
+    so a dial that completes during shutdown cannot crash the application.
+  * No SONAME change; consumers do not need to be rebuilt.
+
+ -- Scott Parlane <sjp@canterburyairpatrol.org>  Fri, 01 Jan 2027 17:30:00 +1300
+
 flight-safety-system (1.4.0) stable; urgency=medium
 
   * SONAME bump: all four libraries move .so.4 -> .so.5. Consumers must be

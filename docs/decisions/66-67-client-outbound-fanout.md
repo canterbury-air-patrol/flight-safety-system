@@ -209,7 +209,7 @@ base class does not get control until the derived destructor has finished.
 
 The window is reachable in an ordinary shutdown, not just in principle: a
 subclass that does not call `disconnect()` in its own destructor has its workers
-joined only by the base one. Until after 1.4.0 calling it was not enough either:
+joined only by the base one. Before 1.4.1 calling it was not enough either:
 `fss_client::disconnect()` skipped servers in `reconnect_servers` and
 `expired_servers`. A dial in progress then completed during destruction and its
 recv thread called handlers on a destroyed cap-fmu object. `disconnect()` now

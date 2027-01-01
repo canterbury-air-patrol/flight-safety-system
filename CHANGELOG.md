@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2027-01-01
+
+**Upgrade every server before flying aircraft on cap-fmu 1.0.0 or later.** Those
+versions pass on a battery consumption that the autopilot does not measure, and
+earlier servers respond by disconnecting every client, repeatedly.
+
+Consumers do not need to rebuild: the library ABI and sonames (`.so.5`) are
+unchanged. `fss-web`'s `assets` migration 0017 is still the minimum.
+
 ### Fixed
 - An aircraft whose battery monitor does not measure consumption no longer takes
   every client offline. It reports -1 mAh, which the server read as 4294967295 and
@@ -1148,6 +1157,7 @@ not a fleet-wide disconnection some minutes later.
 
 ## [0.12.3] - 2025-11-07
 
+[1.4.1]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.4.0...1.4.1
 [1.4.0]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.3.0...1.4.0
 [1.3.0]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.2.1...1.3.0
 [1.2.1]: https://github.com/canterbury-air-patrol/flight-safety-system/compare/1.2.0...1.2.1
