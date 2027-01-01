@@ -901,6 +901,19 @@ TEST_CASE("db_connection: recordCommandAck stores ack_state, ack_timestamp and a
     REQUIRE(get_command_column(command_id, "ack_superseded_by") == "1");
 }
 
+TEST_CASE("db_connection: recordCommandAck stores no supersede reason unless the outcome is superseded")
+{
+    /* fss-web's check constraint rejects the combination. The outcome must
+     * still be recorded, and the client's mistake must not count as a database
+     * failure. */
+    LIVE_DB_OR_SKIP(dbc);
+    auto command_id = insert_test_command(get_test_asset_id(*dbc));
+    dbc->recordCommandAck(command_id, static_cast<uint8_t>(flight_safety_system::transport::command_ack_actioned),
+                          uint64_t{100}, static_cast<uint8_t>(flight_safety_system::transport::supersede_low_battery));
+    REQUIRE(get_command_column(command_id, "ack_state") == "1");
+    REQUIRE(get_command_column(command_id, "ack_superseded_by") == "0");
+}
+
 TEST_CASE("db_connection: recordCommandAck does not regress an already-terminal ack")
 {
     /* A late "received" (state 0) must never clobber a settled outcome -- see
