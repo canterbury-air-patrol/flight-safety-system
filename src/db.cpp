@@ -194,8 +194,25 @@ auto flight_safety_system::server::db_connection::getAssetNameState(const std::s
     }
 }
 
+namespace {
+/* fss-web's telemetry columns are 32-bit signed INTEGERs, but the values come
+ * from clients in wider or unsigned types. One the column cannot hold must be
+ * dealt with here: PostgreSQL would reject the INSERT, and a rejected INSERT
+ * counts as a database failure, so a single client's bad value would trip the
+ * fail-safe and sever the whole fleet. */
+constexpr auto fits_db_integer(uint64_t value) -> bool
+{
+    return value <= static_cast<uint64_t>(std::numeric_limits<int>::max());
+}
+} // namespace
+
 void flight_safety_system::server::db_connection::recordRtt(uint64_t asset_id, uint64_t rtt_ms)
 {
+    if (!fits_db_integer(rtt_ms))
+    {
+        FSS_LOG_ERROR("db", "RTT " << rtt_ms << " exceeds int range; discarding rtt record for asset " << asset_id);
+        return;
+    }
     std::scoped_lock guard(this->write_lock);
     if (db_rtt_create_entry(write_conn_name, asset_id, rtt_ms) == 0)
     {
@@ -203,11 +220,18 @@ void flight_safety_system::server::db_connection::recordRtt(uint64_t asset_id, u
     }
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 void flight_safety_system::server::db_connection::recordStatus(uint64_t asset_id, uint8_t bat_percent,
                                                                uint32_t bat_mah_used, double bat_voltage)
+// NOLINTEND(bugprone-easily-swappable-parameters)
 {
+    /* MAVLink's "consumption not measured" is -1, which arrives as 0xFFFFFFFF.
+     * Store unknown as -1 rather than dropping the row: the percentage and
+     * voltage beside it are still wanted. */
+    constexpr int mah_used_unknown = -1;
+    const int mah_used = fits_db_integer(bat_mah_used) ? static_cast<int>(bat_mah_used) : mah_used_unknown;
     std::scoped_lock guard(this->write_lock);
-    if (db_status_create_entry(write_conn_name, asset_id, bat_percent, bat_mah_used, bat_voltage) == 0)
+    if (db_status_create_entry(write_conn_name, asset_id, bat_percent, mah_used, bat_voltage) == 0)
     {
         throw database_error("status write failed for asset " + std::to_string(asset_id));
     }
@@ -216,6 +240,13 @@ void flight_safety_system::server::db_connection::recordStatus(uint64_t asset_id
 void flight_safety_system::server::db_connection::recordSearchStatus(uint64_t asset_id, uint64_t search_id,
                                                                      uint64_t completed, uint64_t total)
 {
+    if (!fits_db_integer(search_id) || !fits_db_integer(completed) || !fits_db_integer(total))
+    {
+        FSS_LOG_ERROR("db", "Search status (search=" << search_id << " completed=" << completed << " total=" << total
+                                                     << ") exceeds int range; discarding record for asset "
+                                                     << asset_id);
+        return;
+    }
     std::scoped_lock guard(this->write_lock);
     if (db_search_status_create_entry(write_conn_name, asset_id, search_id, completed, total) == 0)
     {
@@ -235,6 +266,10 @@ void flight_safety_system::server::db_connection::recordCommandDispatch(uint64_t
 void flight_safety_system::server::db_connection::recordCommandAck(uint64_t command_dbid, uint8_t ack_state,
                                                                    uint64_t ack_timestamp, uint8_t ack_reason)
 {
+    /* The timestamp is the client's and the column is a signed BIGINT. Clamp
+     * rather than discard: the outcome is audit state. */
+    constexpr auto max_timestamp = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    ack_timestamp = std::min(ack_timestamp, max_timestamp);
     std::scoped_lock guard(this->write_lock);
     if (db_command_record_ack(write_conn_name, command_dbid, static_cast<int>(ack_state), ack_timestamp,
                               static_cast<int>(ack_reason)) == 0)
@@ -264,7 +299,7 @@ void flight_safety_system::server::db_connection::recordPosition(uint64_t asset_
                                                                  uint32_t altitude, bool gps_fix_valid)
 {
     std::scoped_lock guard(this->write_lock);
-    if (altitude > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+    if (!fits_db_integer(altitude))
     {
         FSS_LOG_ERROR("db", "Altitude " << altitude << " exceeds int range; discarding position record for asset "
                                         << asset_id);

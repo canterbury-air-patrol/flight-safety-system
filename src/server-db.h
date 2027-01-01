@@ -79,8 +79,8 @@ int db_asset_name_state(const char *conn, const char *asset_name, int *error_out
  * silent per-INSERT failure isn't indistinguishable from a successful
  * write to db_write_queue's caller. */
 int db_rtt_create_entry(const char *conn, unsigned long long asset_id, unsigned long long delta);
-int db_status_create_entry(const char *conn, unsigned long long asset_id, unsigned short bat_percent,
-                           unsigned int bat_mah_used, double bat_voltage);
+int db_status_create_entry(const char *conn, unsigned long long asset_id, unsigned short bat_percent, int bat_mah_used,
+                           double bat_voltage);
 int db_search_status_create_entry(const char *conn, unsigned long long asset_id, unsigned long long search_id,
                                   unsigned long long search_completed, unsigned long long search_total);
 /* gps_fix_valid is the wire flags word's coords-valid bit, stored so fss-web

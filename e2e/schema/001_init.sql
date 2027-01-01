@@ -34,18 +34,21 @@ CREATE TABLE assets_assetposition (
     timestamp      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
+-- Integer widths in the telemetry tables below must match fss-web's models
+-- (IntegerField is INTEGER). Wider columns here hide out-of-range writes that
+-- fail in production and trip the DB fail-safe.
 CREATE TABLE assets_assetrtt (
     id          BIGSERIAL PRIMARY KEY,
     asset_id    BIGINT NOT NULL REFERENCES assets_asset(id),
-    rtt         BIGINT NOT NULL,
+    rtt         INTEGER NOT NULL,
     timestamp   TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE assets_assetstatus (
     id           BIGSERIAL PRIMARY KEY,
     asset_id     BIGINT NOT NULL REFERENCES assets_asset(id),
-    bat_percent  SMALLINT NOT NULL,
-    bat_used_mah BIGINT NOT NULL,
+    bat_percent  INTEGER NOT NULL,
+    bat_used_mah INTEGER NOT NULL,
     bat_volt     DOUBLE PRECISION NOT NULL,
     timestamp    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
@@ -53,9 +56,9 @@ CREATE TABLE assets_assetstatus (
 CREATE TABLE assets_assetsearchprogress (
     id                   BIGSERIAL PRIMARY KEY,
     asset_id             BIGINT NOT NULL REFERENCES assets_asset(id),
-    search               BIGINT NOT NULL,
-    search_progress      BIGINT NOT NULL,
-    search_progress_of   BIGINT NOT NULL,
+    search               INTEGER NOT NULL,
+    search_progress      INTEGER NOT NULL,
+    search_progress_of   INTEGER NOT NULL,
     timestamp            TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
