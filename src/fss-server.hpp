@@ -5,6 +5,8 @@
 #include "db-write-queue.hpp"
 #include "rate-limiter.hpp"
 
+#include <cstdint>
+#include <map>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -232,6 +234,18 @@ private:
      * resident for the life of the connection. */
     secure_string pass_;
     std::string db_;
+    /* Records discarded because a client-supplied value does not fit its
+     * column, counted per asset so that one aircraft's flood cannot hide the
+     * first report about another. Never pruned: asset ids come from the
+     * database, not from clients, so this holds at most one small entry per
+     * kind for each registered asset. Guarded by write_lock. */
+    enum class discard_kind : uint8_t {
+        rtt,
+        search_status,
+        altitude,
+    };
+    std::map<std::pair<discard_kind, uint64_t>, uint64_t> discards_{};
+    void logDiscard(discard_kind kind, uint64_t asset_id, const std::string &reason);
     auto connectOne(const char *conn_name) -> bool;
     void reconnectOne(const char *conn_name, std::atomic<bool> &connected_flag);
 public:

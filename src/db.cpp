@@ -222,11 +222,24 @@ auto decode_altitude(uint32_t altitude) -> std::optional<int>
 }
 } // namespace
 
+void flight_safety_system::server::db_connection::logDiscard(discard_kind kind, uint64_t asset_id,
+                                                             const std::string &reason)
+{
+    std::scoped_lock guard(this->write_lock);
+    const uint64_t discarded = ++this->discards_[{kind, asset_id}];
+    /* A client that sends one bad value usually sends it in every report. */
+    constexpr uint64_t log_every = 100;
+    if (discarded == 1 || (discarded % log_every) == 0)
+    {
+        FSS_LOG_ERROR("db", reason << "; discarding record for asset " << asset_id << " (total=" << discarded << ")");
+    }
+}
+
 void flight_safety_system::server::db_connection::recordRtt(uint64_t asset_id, uint64_t rtt_ms)
 {
     if (!fits_db_integer(rtt_ms))
     {
-        FSS_LOG_ERROR("db", "RTT " << rtt_ms << " exceeds int range; discarding rtt record for asset " << asset_id);
+        this->logDiscard(discard_kind::rtt, asset_id, "RTT " + std::to_string(rtt_ms) + " exceeds int range");
         return;
     }
     std::scoped_lock guard(this->write_lock);
@@ -258,9 +271,9 @@ void flight_safety_system::server::db_connection::recordSearchStatus(uint64_t as
 {
     if (!fits_db_integer(search_id) || !fits_db_integer(completed) || !fits_db_integer(total))
     {
-        FSS_LOG_ERROR("db", "Search status (search=" << search_id << " completed=" << completed << " total=" << total
-                                                     << ") exceeds int range; discarding record for asset "
-                                                     << asset_id);
+        this->logDiscard(discard_kind::search_status, asset_id,
+                         "Search status (search=" + std::to_string(search_id) + " completed=" +
+                             std::to_string(completed) + " total=" + std::to_string(total) + ") exceeds int range");
         return;
     }
     std::scoped_lock guard(this->write_lock);
@@ -319,8 +332,8 @@ void flight_safety_system::server::db_connection::recordPosition(uint64_t asset_
     const auto signed_altitude = decode_altitude(altitude);
     if (!signed_altitude.has_value())
     {
-        FSS_LOG_ERROR("db",
-                      "Altitude " << altitude << " is out of range; discarding position record for asset " << asset_id);
+        this->logDiscard(discard_kind::altitude, asset_id,
+                         "Position altitude " + std::to_string(altitude) + " is out of range");
         return;
     }
     std::scoped_lock guard(this->write_lock);
